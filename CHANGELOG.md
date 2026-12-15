@@ -1,5 +1,22 @@
 # provost — Changelog
 
+## 2.28.1 — 2026-12-15 — a contributor licence agreement (PV-047)
+
+`VERSION` 2.28.0 → 2.28.1, and the `man/provost.1` header. Patch: docs
+only; provost itself is unchanged.
+
+- **`CLA.md`, a contributor licence agreement.** Contributors keep their
+  copyright and license their work to the maintainer under any terms, so a
+  contribution can be offered under commercial licences as well as
+  GPL-3.0-or-later. It is shared_tools' `templates/CLA.md`, copied
+  unchanged (ST-042). Only the owner, Claude and dependabot have
+  contributed so far, so nothing already here needs relicensing.
+- **`CONTRIBUTING.md`** (new) asks each contributor to agree to it, and
+  points to the version rule and the checks; the new
+  `.github/pull_request_template.md` carries the line that agrees. The
+  README has a "Contributing" section linking both, and the sdist ships
+  `CLA.md` and `CONTRIBUTING.md` (`pyproject.toml`).
+
 ## 2.28.0 — 2026-11-18 — a small capture files in a fraction of the time: one ceiling scan, and a dataset's own strategy tried first (QD-056)
 
 `VERSION` 2.27.0 → 2.28.0, and the `man/provost.1` header. Minor: what is
