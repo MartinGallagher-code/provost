@@ -112,6 +112,8 @@ include = [
     "man",
     "README.md",
     "CHANGELOG.md",
+    "CLA.md",
+    "CONTRIBUTING.md",
     "LICENSE",
     "LICENSES",
     "REUSE.toml",

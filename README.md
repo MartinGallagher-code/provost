@@ -411,6 +411,16 @@ every number reaches PyPI.
   no backports to older minors or majors, and no long-term-support branch: since
   every release reads every older store, the current one is the one to use.
 
+## Contributing
+
+Contributions are welcome. So that they can be offered under both the
+GPL and commercial licences, each pull request needs its author's agreement
+to the
+[contributor licence agreement](https://github.com/MartinGallagher-code/provost/blob/main/CLA.md);
+you keep the copyright in your work.
+[CONTRIBUTING.md](https://github.com/MartinGallagher-code/provost/blob/main/CONTRIBUTING.md)
+says how.
+
 ## License
 
 Copyright (C) 2026 Martin J. Gallagher
