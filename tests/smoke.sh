@@ -4365,6 +4365,34 @@ check "...and the store still holds one capture" "1" "$(PROVOST_WORKSPACE="$BIWS
 check "a prologue with data under it is still captured" "ok c0002" "$(printf '#%% host=n01\na b\n1 2\n' | bi --sync)"
 fi
 
+if _part held; then
+# A held capture (PV-056): a no-match's strategy is 'none', not its
+# confidence; meta.tsv records why it was held (held), triage and 'show
+# unsorted' show that, and the message is a warning --silent still shows.
+HDWS="$(mktemp -d)/.hd"
+hd () { PROVOST_WORKSPACE="$HDWS" "$PROVOST" "$@"; }
+hd_out="$(printf '\000\001\002\n' | hd --sync 2>&1)"
+check "a no-match is held" "c0001: no-match — queued in 'unsorted'" "$hd_out"
+check "...its strategy is none, not 0" "strategy	none" "$(cat "$HDWS/captures/c0001/meta.tsv")"
+check "...and log shows none" "none" "$(hd log 2>/dev/null | awk '$1 == "c0001" { print $4 }')"
+check "...meta.tsv says why it was held" "held	no-match" "$(cat "$HDWS/captures/c0001/meta.tsv")"
+printf 'just words\n' | hd --sync --min-confidence 101 >/dev/null 2>&1
+check "a low-confidence hold records its reason" "held	low-confidence (50<101)" "$(cat "$HDWS/captures/c0002/meta.tsv")"
+printf 'Volume   Files   Size   Status\nvol-a    12      1.0    OK\nvol-b    13      2.0    OK\nvol-c    14      3.0    WARN\nvol-d    15      4.0    OK\nvol-e    16      5.0    OK\nvol-f    17      6.0    OK\n\nElapsed time:   01:00:12\nExit code:      0\nNext run:       2026-07-12 01:00\nOperator name:  ops team\nPool name:      main pool\nRetention:      7 days\n' \
+    | hd --sync --no-auto-multi >/dev/null 2>&1
+check "a quality-gate hold records its reason" "held	low-coverage (" "$(cat "$HDWS/captures/c0003/meta.tsv" 2>&1)"
+check "a filed capture records none" "" "$(printf 'a b\n1 2\n' | hd --sync >/dev/null 2>&1; grep '^held' "$HDWS/captures/c0004/meta.tsv" || true)"
+hdt="$(hd triage 2>/dev/null)"
+check "triage shows why each was held" "held" "$(head -n 1 <<< "$hdt")"
+check "...a no-match's reason" "no-match" "$(grep c0001 <<< "$hdt")"
+check "...a low-confidence one's" "low-confidence (50<101)" "$(grep c0002 <<< "$hdt")"
+check "show unsorted adds held as the last column" "#	capture	raw	held" "$(hd show unsorted --tsv 2>/dev/null | head -n 1)"
+check "...with the reason" "c0002	just words\n	low-confidence (50<101)" "$(hd show unsorted --tsv 2>/dev/null)"
+check "--silent still shows a held capture" "queued in 'unsorted'" "$(printf 'x\n' | hd --silent --sync --min-confidence 101 2>&1)"
+check "...so does PROVOST_QUIET=1" "queued in 'unsorted'" "$(printf 'y\n' | PROVOST_QUIET=1 hd --sync --min-confidence 101 2>&1)"
+check "a held capture still exits 0" "0" "$(printf 'z\n' | PROVOST_WORKSPACE="$HDWS" rc_of "$PROVOST" --sync --min-confidence 101)"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do

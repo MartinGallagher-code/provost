@@ -1193,6 +1193,11 @@ refuses it before reading or writing anything, \fBrun\fR before it runs the
 command (\fBstore check\fR and \fBstore format\fR report on it instead).
 4 under \fB--strict-model\fR when the layout LM asked for does not load:
 nothing is filed (a whole \fBbatch\fR files nothing).
+A capture held back into \fBunsorted\fR for triage (no parser read it, low
+confidence, the quality gate) is filed, not an error: provost exits 0 (for
+\fBrun\fR, the command's own status) and says so in a warning, which
+\fB--silent\fR and \fBPROVOST_QUIET=1\fR do not hide; its \fImeta.tsv\fR
+records why (\fBheld\fR).
 .SH EXAMPLES
 .nf
 free -m | provost                 # capture + auto-detect + file (dataset 'free')

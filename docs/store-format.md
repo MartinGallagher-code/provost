@@ -220,7 +220,9 @@ Rules that hold for every dataset:
 **`unsorted.tsv`** holds the inputs that were held back (no parser was
 confident enough, or the quality gate stopped it): one row per held capture,
 columns `#`, `capture` (format 3 on), `raw`, where `raw` is the whole stored
-input (`output.txt`) base64-encoded on one line.
+input (`output.txt`) base64-encoded on one line. Why each was held is in its
+capture's `meta.tsv` (`held`, 2.29.0 on); `provost triage` and `provost show
+unsorted` add it as a last column, `held`, which the file itself does not have.
 
 ## Column types
 
@@ -352,12 +354,15 @@ Always present:
 Written by every capture since format 1, possibly empty: `command` (a
 `run`'s command line, quoted as a shell would need it), `rc` (a `run`'s exit
 status; empty for `inject`), `strategy` (the parser, per dataset,
-comma-separated), `confidence` (per dataset).
+comma-separated; `none` for a capture held because no parser read it at all),
+`confidence` (per dataset). Before 2.29.0 such a capture's `strategy` was
+written as its confidence, `0`, by mistake.
 
 Present when they apply:
 
 | Key | Value |
 |---|---|
+| `held` | Why the capture was held back into `unsorted` (2.29.0 on): `no-match`, `low-confidence (C<T)`, the quality gate's reason (`low-coverage (...)`, `low-consistency (...)`), or a strict manifest's refusal, then, after `; `, what else was tried and why it did not help (segmenting, the layout model, a template). One line. Absent on a capture that was filed. |
 | `coverage`, `consistency` | The quality gate's measures, per cent. |
 | `datasets`, `dataset_rows`, `dataset_coverage`, `dataset_consistency` | With more than one dataset: how many, and per dataset `NAME:#A..B` (or `NAME:none`), its coverage and its consistency. |
 | `auto_multi`, `auto_multi_model_parts` | The input was segmented into parts (`segmented (KIND): REASON`), or segmenting was tried and declined (`declined: ...`). |

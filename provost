@@ -2751,8 +2751,11 @@ _ingest () {
 # measured, e.g. a very large input.
 _read_engine_meta () {
     strategy=""; conf=""; cov=""; tcons=""
-    IFS=$'\t' read -r strategy conf cov tcons < <(awk -F'\t' \
-        '/^__EXTRACT_META__/ { s = $2; c = $3; v = $4; t = $5 } END { printf "%s\t%s\t%s\t%s\n", s, c, v, t }' "$1" 2>/dev/null) || true
+    # Read on a separator that is not whitespace to read: with IFS=TAB an
+    # empty field (a no-match's strategy) collapsed, and the confidence moved
+    # into strategy, so meta.tsv said 'strategy 0' (PV-056).
+    IFS=$'\x1f' read -r strategy conf cov tcons < <(awk -F'\t' \
+        '/^__EXTRACT_META__/ { s = $2; c = $3; v = $4; t = $5 } END { printf "%s\037%s\037%s\037%s\n", s, c, v, t }' "$1" 2>/dev/null) || true
     [[ "$conf" =~ ^[0-9]{1,9}$ ]] || conf=0
     [[ "$cov" =~ ^[0-9]{1,3}$ ]] || cov=""
     [[ "$tcons" =~ ^[0-9]{1,3}$ ]] || tcons=""
@@ -3235,6 +3238,15 @@ _ingest_store () {
         [[ -n "${_CAP_SIG:-}" ]] && printf 'interrupted\t%s\n' "$_CAP_SIG"
         printf 'confidence\t%s\n' "$all_confs";  printf 'dataset\t%s\n' "$all_names"
         printf 'row_ids\t%s\n' "$( (( totalrows > 0 )) && echo "$firstid-$((nextid-1))" || echo none)"
+        # Why a capture was held (PV-056): the reason, then the notes on what
+        # was tried, on one line; triage and 'show unsorted' show it.
+        if [[ -n "$reason" ]]; then
+            local _hn="$reason"
+            [[ -n "$am_note" ]] && _hn="$_hn; segmenting it did not help: $am_note"
+            [[ -n "$lm_note" ]] && _hn="$_hn; the layout model did not help: $lm_note"
+            [[ -n "$llm_note" ]] && _hn="$_hn; no template helped: $llm_note"
+            printf 'held\t%s\n' "$(_meta_safe "$_hn")"
+        fi
         if [[ -n "$am_reason" ]]; then
             # Segmented by auto-multi: coverage is that of all the datasets
             # together; the single parse the gate held is kept for the record.
@@ -3360,7 +3372,8 @@ _ingest_store () {
 
     local idrange="#${startid}..$((startid+nrows-1))"; (( nrows == 0 )) && idrange="(no rows)"
     if [[ -n "$reason" ]]; then
-        info "$id: $reason — queued in 'unsorted' as $idrange (committed)."
+        # A warning, so --silent and PROVOST_QUIET=1 still show it (PV-056).
+        warn "$id: $reason — queued in 'unsorted' as $idrange (committed); 'provost triage' lists it."
         [[ -n "$am_note" ]] && info "      segmenting it did not help: $am_note."
         [[ -n "$lm_note" ]] && info "      the layout model did not help: $lm_note."
         [[ -n "$llm_note" ]] && info "      no template helped: $llm_note."
@@ -4516,7 +4529,7 @@ usage: provost stats NAME [analyze-args...]
   --numeric-columns and --categorical-columns still win.
 EOF
             ;;
-        triage) echo "usage: provost triage    show the held-back bucket (unmatched, low-confidence, failed quality gate), raw input decoded" ;;
+        triage) echo "usage: provost triage    show the held-back bucket (unmatched, low-confidence, failed quality gate), raw input decoded, and why each was held" ;;
         doctor) echo "usage: provost doctor    check the engines and the store (its object format, the operator, signing); lists failed background captures" ;;
         init) cat <<'EOF'
 usage: provost init [--object-format sha1|sha256]
@@ -6349,7 +6362,15 @@ cmd_ls () {
 # A value that is not valid base64 is shown as-is.
 # 'provost source #N' remains the way back to the exact original bytes.
 _decode_unsorted_tsv () {
-    LC_ALL=C awk -F'\t' '
+    # CAPDIR (optional): the captures/ directory, to add each row's `held`
+    # reason from its capture's meta.tsv, as a last column (PV-056).
+    LC_ALL=C awk -F'\t' -v CAPDIR="${2:-}" '
+        function held(c,    f, l, v) {
+            if (CAPDIR == "" || c !~ /^c[0-9]+$/) return ""
+            f = CAPDIR "/" c "/meta.tsv"; v = ""
+            while ((getline l < f) > 0) if (substr(l, 1, 5) == "held\t") v = substr(l, 6)
+            close(f); return v
+        }
         BEGIN {
             b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
             for (i = 1; i <= 64; i++) val[substr(b, i, 1)] = i - 1
@@ -6359,11 +6380,11 @@ _decode_unsorted_tsv () {
         # The raw column by name (a store made before format 3 has no
         # capture column); the capture id, when there is one, is shown too.
         NR == 1 { r = 2; for (i = 2; i <= NF; i++) { if ($i == "raw") r = i }
-                  cc = (r > 2) ? 2 : 0
-                  print "#\t" (cc ? $cc "\t" : "") "raw"; next }
+                  cc = (r > 2) ? 2 : 0; hc = (cc && CAPDIR != "")
+                  print "#\t" (cc ? $cc "\t" : "") "raw" (hc ? "\theld" : ""); next }
         {
-            s = $r; pre = $1 "\t" (cc ? $cc "\t" : "")
-            if (s ~ /[^A-Za-z0-9+\/=]/) { print pre s; next }
+            s = $r; pre = $1 "\t" (cc ? $cc "\t" : ""); post = hc ? "\t" held($cc) : ""
+            if (s ~ /[^A-Za-z0-9+\/=]/) { print pre s post; next }
             printf "%s", pre
             out = ""; acc = 0; bits = 0; n = length(s); cnt = 0
             for (i = 1; i <= n; i++) {
@@ -6377,7 +6398,7 @@ _decode_unsorted_tsv () {
                     if (cnt >= 4096) { printf "%s", out; out = ""; cnt = 0 }
                 }
             }
-            printf "%s\n", out
+            printf "%s%s\n", out, post
         }' "$1"
 }
 
@@ -6593,7 +6614,7 @@ cmd_show () {
             info "no rows in '$name' from capture $cap."; return 0
         fi
     fi
-    if [[ "$name" == "unsorted" ]]; then _decode_unsorted_tsv "$f" | _show_as "$out"
+    if [[ "$name" == "unsorted" ]]; then _decode_unsorted_tsv "$f" "$(_cap_dir)" | _show_as "$out"
     else _show_as "$out" < "$f"; fi
 }
 
@@ -6634,8 +6655,8 @@ cmd_triage () {
     [[ $# -eq 0 ]] || _cmd_usage_die triage
     local f; f="$(_ds_dir)/unsorted.tsv"
     [[ -f "$f" ]] || { info "triage queue empty — nothing unmatched."; return 0; }
-    info "unsorted rows (no-match / low-confidence / failed quality gate), raw input decoded ('provost source #N' for exact bytes):"
-    _decode_unsorted_tsv "$f" | _table
+    info "unsorted rows (no-match / low-confidence / failed quality gate), raw input decoded ('provost source #N' for exact bytes), and why each was held:"
+    _decode_unsorted_tsv "$f" "$(_cap_dir)" | _table
 }
 
 # ---------------------------------------------------------------------------

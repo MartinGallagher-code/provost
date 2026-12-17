@@ -147,7 +147,7 @@ $ provost log [--failed]         # list captures (the git history) / failed back
 $ provost source <#N | ID>       # the original input behind row #N, or a capture
 $ provost diff [NAME] [A [B]]    # rows and run files that changed between two captures
 $ provost stats NAME [args]      # statistics on a dataset (--all for everything; the column types say what is numeric)
-$ provost triage                 # low-confidence / unmatched bucket
+$ provost triage                 # the held-back bucket, and why each capture in it was held
 $ provost restore <id|latest>    # bring a capture's commit back up
 $ provost prev / provost next    # step the store back / forward one capture
 $ provost rm [-f] [--no-purge] NAME...   # captures are purged only when no dataset still uses them
