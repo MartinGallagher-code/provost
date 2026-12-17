@@ -867,6 +867,39 @@ PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control "$RX/a.b" >/dev/null 
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" uncontrol "$RX/a.b" >/dev/null 2>&1
 check "uncontrol removes only its own directory (fixed-string match)" "$RX/aXb" "$(cat "$GH/instances.tsv")"
 check_not "uncontrol removed the released directory" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+# control refuses the home directory, /, a directory holding the home
+# directory, and one whose .provost is the global store (PV-049): exit 2, and
+# nothing written, not even the registry row.
+CHB="$(mktemp -d)"; CH="$CHB/home"; mkdir -p "$CH/proj"; CGH="$CH/.provost"
+ctl_rc () { HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$@"; }
+check "control refuses the home directory (exit 2)" "2" "$(ctl_rc "$CH")"
+check "...saying why" "it is the home directory" "$(cd "$CH" && HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" "$PROVOST" control 2>&1)"
+check "...and so does '~' with a symlinked home" "2" "$(ln -s "$CH" "$CHB/link"; HOME="$CHB/link" PROVOST_HOME="$CHB/link/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$CH")"
+check "control refuses / (exit 2)" "2" "$(ctl_rc /)"
+check "control refuses a directory holding the home directory (exit 2)" "2" "$(ctl_rc "$CHB")"
+check "...saying why" "it holds the home directory" "$(HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" "$PROVOST" control "$CHB" 2>&1)"
+CGS="$(mktemp -d)/shared"; mkdir -p "$CGS"
+check "control refuses the directory whose .provost is PROVOST_HOME (exit 2)" "2" \
+    "$(HOME="$CH" PROVOST_HOME="$CGS/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$CGS")"
+check "...saying why" "its .provost is the global store" \
+    "$(HOME="$CH" PROVOST_HOME="$CGS/.provost" PROVOST_WORKSPACE="" "$PROVOST" control "$CGS" 2>&1)"
+check "nothing was written: no CONTROLLED, no store, no registry" "none" \
+    "$( [[ -e "$CH/.provost" || -e "$CHB/.provost" || -e "$CGS/.provost" ]] && echo written || echo none)"
+check "a project directory under the home directory is still controlled" "0" "$(ctl_rc "$CH/proj")"
+# A controlled directory's files never include key files (PV-049): .ssh/,
+# .gnupg/, the redaction key and the signing key, wherever they are.
+mkdir -p "$CH/proj/.ssh" "$CH/proj/deep/.gnupg" "$CH/proj/cfg/provost"
+echo PRIVATE > "$CH/proj/.ssh/id_x"; echo ring > "$CH/proj/deep/.gnupg/secring"
+echo rk > "$CH/proj/cfg/provost/redact.key"; echo sk > "$CH/proj/signkey"; echo keep > "$CH/proj/keep.txt"
+kf_out="$(cd "$CH/proj" && HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" XDG_CONFIG_HOME="$CH/proj/cfg" \
+    PROVOST_SIGNING_KEY="$CH/proj/signkey" "$PROVOST" run cat keep.txt 2>&1)"
+kfl="$(git -C "$CH/proj/.provost" ls-tree -r --name-only files-c0001 2>&1)"
+check "a controlled directory's other files are kept" "keep.txt" "$kfl"
+check_not "...but not a file under .ssh/" ".ssh/id_x" "$kfl"
+check_not "...nor under a nested .gnupg/" "secring" "$kfl"
+check_not "...nor the redaction key" "redact.key" "$kfl"
+check_not "...nor the signing key" "signkey" "$kfl"
+check "...and the capture says so" "left 4 key file(s) out of c0001's kept files" "$kf_out"
 fi
 
 if _part core; then

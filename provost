@@ -1862,8 +1862,23 @@ _snapshot_files () {
     # directory (<dir>/.provost.artifacts by default), never goes in.
     local art; art="$(_artifact_dir)"
     case "$art" in "${dir%/}"/*) art="${art#"${dir%/}"/}" ;; *) art="" ;; esac
+    # Key files never go in (PV-049): the run files are kept unscrubbed, so
+    # anything under a .ssh or .gnupg directory, provost's redaction key and
+    # the signing key stay out wherever they sit in the directory.
+    local -a keys=() krel=()
+    local k nkeys=0
+    keys=("${XDG_CONFIG_HOME:-$HOME/.config}/provost/redact.key")
+    case "$PROVOST_SIGNING_KEY" in ""|key::*) ;; *)
+        keys+=("$(_abspath "$PROVOST_SIGNING_KEY")")
+        [[ "$PROVOST_SIGNING_KEY" == *.pub ]] && keys+=("$(_abspath "${PROVOST_SIGNING_KEY%.pub}")") ;;
+    esac
+    for k in "${keys[@]}"; do
+        case "$k" in "${dir%/}"/*) [[ -e "$k" ]] && krel+=("${k#"${dir%/}"/}") ;; esac
+    done
     {
         printf ':/\0:(top,exclude,literal).provost\0'
+        printf ':(top,exclude,glob)**/.ssh/**\0:(top,exclude,glob)**/.gnupg/**\0'
+        for k in ${krel[@]+"${krel[@]}"}; do printf ':(top,exclude,literal)%s\0' "$k"; done
         [[ -z "$art" ]] || printf ':(top,exclude,literal)%s\0' "$art"
         while IFS= read -r -d '' f; do printf ':(top,exclude,literal)%s\0' "${f#./}"; done \
             < <(cd "$dir" && find . \( -path ./.provost -o -path ./.git -o -path "./${art:-.provost}" \) -prune -o \
@@ -1883,6 +1898,12 @@ _snapshot_files () {
                     -m "files of $dir at capture $id" </dev/null 2>/dev/null)" || return 1
     fi
     _git tag "files-$id" "$commit" >/dev/null 2>&1
+    nkeys="$(cd "$dir" && { find . \( -path ./.provost -o -path ./.git \) -prune -o \
+                \( -path '*/.ssh/*' -o -path '*/.gnupg/*' \) -type f -print 2>/dev/null
+              for k in ${krel[@]+"${krel[@]}"}; do case "$k" in */.ssh/*|.ssh/*|*/.gnupg/*|.gnupg/*) ;; *) echo "$k" ;; esac; done; } | wc -l)"
+    nkeys=$((10#${nkeys// /}))
+    (( nkeys == 0 )) || info "      left $nkeys key file(s) out of $id's kept files (anything under .ssh/ or .gnupg/, and provost's redaction and signing keys, is never kept)."
+    return 0
 }
 
 # _quality_exempt ENGINE STRATEGY — true when the quality gate does not apply.
@@ -4171,7 +4192,20 @@ usage: provost source <#N | ID>
   raw_check: ok, MISSING or ALTERED; exit 1 when it is missing or altered.
 EOF
             ;;
-        control) echo "usage: provost control [<dir>]    make <dir> (default: cwd) its own capture instance" ;;
+        control) cat <<'EOF'
+usage: provost control [<dir>]    make <dir> (default: cwd) its own capture instance
+  Captures run in <dir> or below it go to <dir>/.provost. Each one lists the
+  directory's files (context/manifest.tsv) and commits the files themselves,
+  tagged files-<id>, as they are: the secret scrub applies to captured output,
+  not to these files. The directory's .gitignore is honoured, and a file over
+  PROVOST_FILES_MAX_SIZE bytes is only listed. Anything under a .ssh or
+  .gnupg directory, provost's redaction key and the signing key are never
+  kept, and the capture says how many it left out.
+  Refused (exit 2, nothing written): the home directory, /, a directory that
+  holds the home directory, and a directory whose .provost would be the
+  global store (PROVOST_HOME). Control a project directory instead.
+EOF
+            ;;
         uncontrol) echo "usage: provost uncontrol [<dir>]    release a controlled directory (its data is kept)" ;;
         instances) echo "usage: provost instances    list controlled directories" ;;
         export) cat <<'EOF'
@@ -5530,11 +5564,41 @@ _registry_remove () {
     _unlock "$home"
 }
 
+# _control_refuse DIR — exit 2, writing nothing, when DIR must not be
+# controlled (PV-049): the home directory, /, a directory that holds the home
+# directory, or one whose .provost would be the global store. Controlling the
+# home directory turned the global store into a controlled one, and every
+# capture run anywhere under it then committed the home directory's files
+# (dotfiles, keys) unscrubbed. Paths are compared physically, so a symlinked
+# HOME or PROVOST_HOME is seen through.
+_phys () { (cd -P "$1" 2>/dev/null && pwd -P); }
+_control_refuse () {
+    local dir pdir home phome gstore why=""
+    dir="$1"; pdir="$(_phys "$dir")"; pdir="${pdir:-$dir}"
+    home="${HOME:-}"; phome=""; [[ -n "$home" ]] && phome="$(_phys "$home")"
+    gstore="$(_default_home)"
+    # The global store as it is or will be: physical where it (or its parent) exists.
+    if [[ -d "$gstore" ]]; then gstore="$(_phys "$gstore")"
+    elif [[ -d "$(dirname "$gstore")" ]]; then gstore="$(_phys "$(dirname "$gstore")")/$(basename "$gstore")"; fi
+    if [[ "$pdir" == / ]]; then
+        why="it is the root directory, which holds every other directory (and the home directory)"
+    elif [[ -n "$phome" && "$pdir" == "$phome" ]]; then
+        why="it is the home directory: its store would be the global store ($gstore), and every capture run under it would keep the home directory's files, keys and dotfiles included, unscrubbed"
+    elif [[ -n "$phome" && "$phome" == "$pdir"/* ]]; then
+        why="it holds the home directory ($phome), so every capture run under the home directory would keep its files, keys and dotfiles included, unscrubbed"
+    elif [[ "$pdir/.provost" == "$gstore" ]]; then
+        why="its .provost is the global store ($gstore)"
+    fi
+    [[ -z "$why" ]] && return 0
+    usage_die "refusing to control '$dir': $why. Control a project directory instead (e.g. 'provost control ~/myproject'); captures run elsewhere go to the global store."
+}
+
 cmd_control () {
     case "${1:-}" in -h|--help) _cmd_help control ;; esac
     [[ $# -le 1 ]] || _cmd_usage_die control
     local dir="${1:-$PWD}"
     dir="$(cd "$dir" 2>/dev/null && pwd)" || die "no such directory: ${1:-$PWD}"
+    _control_refuse "$dir"
     local ws="$dir/.provost"
     if [[ -f "$ws/CONTROLLED" ]]; then _registry_add "$dir"; info "already controlled: $dir"; return 0; fi
     # Point this invocation's store at the new instance and initialise it.
@@ -8652,7 +8716,9 @@ THE STORE
     files-<id>: the directory's .gitignore is honoured, and a file over
     PROVOST_FILES_MAX_SIZE is only listed. Each run's files commit has the
     previous run's as its parent, so git shows the directory's history
-    across runs (git log --stat files-c0007, in DIR/.provost).
+    across runs (git log --stat files-c0007, in DIR/.provost). The files are
+    kept unscrubbed, so .ssh/, .gnupg/ and provost's own keys are never kept;
+    and 'control' refuses the home directory, / and any directory holding it.
 
     'restore ID', 'prev' and 'next' check out an earlier capture: ls, show
     and source then show the store as it was, and new captures are refused

@@ -240,6 +240,14 @@ be read back later. The directory's \fI.gitignore\fR is honoured, and a file
 over \fBPROVOST_FILES_MAX_SIZE\fR bytes is only listed. Each run's files commit
 has the previous run's as its parent, so plain git shows the directory's
 history across runs (\fBgit log --stat files-c0007\fR in \fIdir/.provost\fR).
+The files are kept as they are: the secret scrub applies to captured output,
+not to them. Anything under a \fI.ssh\fR or \fI.gnupg\fR directory, provost's
+redaction key and the signing key (\fBPROVOST_SIGNING_KEY\fR) are never kept,
+and the capture says how many it left out.
+\fBcontrol\fR refuses (exit 2, writing nothing) the home directory, \fI/\fR, a
+directory that holds the home directory, and a directory whose \fI.provost\fR
+would be the global store (\fBPROVOST_HOME\fR): control a project directory
+instead.
 .TP
 .B files \fR[\fIid\fR] [\fIpath\fR] [\fB--to\fR \fIdir\fR]
 A controlled directory's files as capture \fIid\fR kept them (default: the

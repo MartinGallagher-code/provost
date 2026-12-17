@@ -260,6 +260,16 @@ as context. Resolution order: `PROVOST_WORKSPACE` override, else the nearest
 controlled directory walking up from the current directory, else the global
 store.
 
+A controlled directory's files are committed as they are: the secret scrub
+applies to captured output, not to them. Anything under a `.ssh` or `.gnupg`
+directory, provost's redaction key and the signing key (`PROVOST_SIGNING_KEY`)
+are never kept, and the capture says how many it left out. `provost control`
+refuses, with exit status 2 and nothing written, the home directory, `/`, a
+directory that holds the home directory, and a directory whose `.provost`
+would be the global store (`PROVOST_HOME`): their store would be the global
+store, or every capture run under the home directory would keep its dotfiles.
+Control a project directory instead.
+
 While `provost restore <id>` has an old capture checked out, new captures and
 `rm` are refused until `provost restore latest`.
 
