@@ -655,6 +655,18 @@ _hint_presence () {
 # strategy may still win on its own detector, by the margin).
 # A command that only relays or filters another's output, or prints the text
 # it is given (cat, echo, printf, ssh, a shell, grep, sort ...) names no format: it is ignored, as if no name were given.
+# So does a launcher that runs another command and passes its output on — a
+# cluster's job and MPI launchers (srun, salloc, mpirun, mpiexec, orterun),
+# the parallel shells (pdsh, clush, which prefix each line with its host) and
+# GNU parallel (PV-053): `provost run --name ior srun ior ...` ranks by the
+# name given, as `... cat saved.txt` does.
+# A command that NAMES NO STRATEGY — no tool-specific strategy is written for
+# it and no hints.tsv row is for it — says nothing about the format either
+# (PV-065): it ranks nothing lower and passes no hint row over, as if it were
+# a hint (_cmd_resolve). Without this an unknown name demoted every
+# tool-specific parser: iperf3's output run as `foo` was won by bracket-log,
+# not iperf3-intervals. It is still the command (state `used`), and a
+# --command-hint does not replace it.
 # Names compare case-insensitively, with `_` read as `-`.
 # --command-hint NAME is a WEAKER statement — a name that may be the
 # command's, such as a dataset name given with provost's --name, which can as
@@ -666,10 +678,12 @@ _CMD_BOOST=15
 _CMD_MARGIN=20
 _CMD_RELAYS=" cat zcat gzcat bzcat xzcat lzcat zstdcat lz4cat tac nl head tail less more most pg tee
  echo printf ssh mosh rsh sh bash dash zsh ksh mksh fish csh tcsh busybox xargs watch script unbuffer
- grep egrep fgrep zgrep rg ag sed awk gawk mawk nawk sort uniq cut column fold fmt tr expand unexpand "
-_CMD="" _CMD_SHOWN="" _CMD_STATE="" _CMD_WEAK=0
+ grep egrep fgrep zgrep rg ag sed awk gawk mawk nawk sort uniq cut column fold fmt tr expand unexpand
+ srun salloc mpirun mpiexec orterun pdsh clush parallel "
+_CMD="" _CMD_SHOWN="" _CMD_STATE="" _CMD_WEAK=0 _CMD_KNOWN=""
 _CMD_TOP="" _CMD_RAW_TOP="" _CMD_RAW_HINT=""
 declare -gA _CMD_DELTA_CACHE=()
+declare -gA _CMD_KNOWN_CACHE=()
 
 # _cmd_norm NAME — _CMD_N: NAME's basename (tabs and newlines dropped), and
 # _CMD_NN: that lower-cased with `_` read as `-`.
@@ -684,7 +698,7 @@ _cmd_is_relay () { [[ "$_CMD_RELAYS" == *[[:space:]]"$1"[[:space:]]* ]]; }
 # _CMD_SHOWN (the basename as given, for the meta line) and _CMD_STATE (used,
 # hint, relay, or empty when neither was given).
 _cmd_init () {
-    _CMD="" _CMD_SHOWN="" _CMD_STATE="" _CMD_WEAK=0
+    _CMD="" _CMD_SHOWN="" _CMD_STATE="" _CMD_WEAK=0 _CMD_KNOWN=""
     _CMD_TOP="" _CMD_RAW_TOP="" _CMD_RAW_HINT=""
     _CMD_DELTA_CACHE=()
     _cmd_norm "${1:-}"
@@ -708,31 +722,76 @@ _cmd_names () {
     [[ -n "$n" && ( "$n" == "$_CMD" || "$n" == "$_CMD"-* ) ]]
 }
 
+# _cmd_for FILE — true when the tool-specific strategy FILE is written for
+# _CMD: its file name or `## Name:` is the command or starts with COMMAND-,
+# or its `## Commands:` header lists the command. Leaves FILE's metadata in
+# the _META_* globals.
+_cmd_for () {
+    local f="$1" n="${1##*/}" w _cd_cmds=()
+    n="${n%.sh}"
+    read_strategy_metadata "$f"
+    if _cmd_names "$n" || _cmd_names "$_META_NAME"; then return 0; fi
+    [[ -n "$_META_COMMANDS" ]] || return 1
+    # read -a, not an unquoted expansion: a `*` entry must not glob
+    read -r -a _cd_cmds <<< "${_META_COMMANDS//,/ }" || true
+    for w in ${_cd_cmds[@]+"${_cd_cmds[@]}"}; do
+        w="${w,,}"; w="${w//_/-}"
+        [[ "$w" == "$_CMD" ]] && return 0
+    done
+    return 1
+}
+
+# _cmd_resolve — once per command name (cached for the process: batch mode
+# names one per input): does the --command name any strategy? It does when
+# a tool-specific strategy of the current list is written for it
+# (_cmd_for), or a hints.tsv row's tool is it (_cmd_names), hints enabled.
+# A command that names none is made WEAK, as a hint is: it ranks nothing
+# lower and passes no hint row over, so the content's own winner stands
+# (see "The command's name" above). Sets _CMD_KNOWN (1 or 0); a hint
+# (--command-hint) is weak already and is not resolved. Needs the strategy
+# list (_SORTED_STRATEGIES): every ranking caller resolves it first.
+_cmd_resolve () {
+    [[ -n "$_CMD" && -z "$_CMD_KNOWN" && "$_CMD_STATE" == used ]] || return 0
+    [[ -n "${_SORTED_STRATEGIES:-}" ]] || return 0
+    local _known="${_CMD_KNOWN_CACHE[$_CMD]:-}"
+    if [[ -z "$_known" ]]; then
+        _known=0
+        local _p _v _f _tool _rest
+        while IFS='|' read -r _p _v _f; do
+            [[ -n "$_f" ]] || continue
+            _is_generic_strategy_file "$_f" && continue
+            if _cmd_for "$_f"; then _known=1; break; fi
+        done <<< "$_SORTED_STRATEGIES"
+        if [[ $_known -eq 0 && "${_OPT_no_hints:-0}" -ne 1 && -f "${HINTS_FILE:-}" ]]; then
+            while IFS=$'\t' read -r _tool _rest; do
+                [[ -z "$_tool" || "$_tool" == \#* ]] && continue
+                if _cmd_names "$_tool"; then _known=1; break; fi
+            done < "$HINTS_FILE"
+        fi
+        _CMD_KNOWN_CACHE[$_CMD]=$_known
+    fi
+    _CMD_KNOWN=$_known
+    if [[ $_known -eq 0 ]]; then
+        _CMD_WEAK=1
+        _CMD_DELTA_CACHE=()
+        _log_debug "Command '$_CMD_SHOWN' names no strategy and no hints.tsv row: it ranks nothing lower"
+    fi
+    return 0
+}
+
 # _cmd_delta FILE — _CMD_DELTA: the rank adjustment for strategy FILE under
 # the current command (0 with no command, or for a generic parser). Cached
 # per file; _cmd_init clears the cache.
 _cmd_delta () {
     _CMD_DELTA=0
     [[ -n "$_CMD" ]] || return 0
+    [[ -n "$_CMD_KNOWN" ]] || _cmd_resolve
     local f="$1"
     if [[ -n "${_CMD_DELTA_CACHE[$f]+x}" ]]; then _CMD_DELTA="${_CMD_DELTA_CACHE[$f]}"; return 0; fi
     if ! _is_generic_strategy_file "$f"; then
-        local n="${f##*/}" w _cd_for=0 _cd_cmds=()
-        n="${n%.sh}"
-        read_strategy_metadata "$f"
-        # read -a, not an unquoted expansion: a `*` entry must not glob
-        read -r -a _cd_cmds <<< "${_META_COMMANDS//,/ }" || true
-        if _cmd_names "$n" || _cmd_names "$_META_NAME"; then
-            _cd_for=1
-        else
-            for w in ${_cd_cmds[@]+"${_cd_cmds[@]}"}; do
-                w="${w,,}"; w="${w//_/-}"
-                [[ "$w" == "$_CMD" ]] && { _cd_for=1; break; }
-            done
-        fi
         # `## Commands: *` -- a strategy that reads a format many tools print
         # (csvlook: any Markdown pipe table) is never ranked lower by a name.
-        if [[ $_cd_for -eq 1 ]]; then _CMD_DELTA=$_CMD_BOOST
+        if _cmd_for "$f"; then _CMD_DELTA=$_CMD_BOOST
         elif [[ $_CMD_WEAK -eq 0 && " ${_META_COMMANDS//,/ } " != *" * "* ]]; then _CMD_DELTA=$(( -_CMD_MARGIN )); fi
     fi
     _CMD_DELTA_CACHE[$f]=$_CMD_DELTA
@@ -755,7 +814,10 @@ _cmd_rank_key () {
 # pinned -s run that ranks nothing). FIT: how the WINNER stands to the
 # command — for (a tool-specific strategy, or hint row, written for it),
 # other (a tool-specific strategy written for another command: it won by the
-# margin, or the name is only a hint), shared (one whose `## Commands: *`
+# margin, or the name is only a hint), unranked (one written for another
+# command, when no strategy or hints.tsv row is written for this one: it
+# ranked nothing lower, so the winner stood on its content, PV-065), shared
+# (one whose `## Commands: *`
 # says it reads a format many tools print), generic (a format parser, or a
 # hint row routing to one), or `-` (no winner, or a relay).
 _cmd_meta_line () {
@@ -770,6 +832,7 @@ _cmd_meta_line () {
                 read_strategy_metadata "$_FOUND_STRATEGY_FILE"
                 if (( _CMD_DELTA > 0 )); then fit=for
                 elif [[ " ${_META_COMMANDS//,/ } " == *" * "* ]]; then fit=shared
+                elif [[ "$_CMD_STATE" == used && "$_CMD_KNOWN" == 0 ]]; then fit=unranked
                 else fit=other; fi
             fi
         elif _cmd_names "$w"; then fit=for     # a hint tool, or a report name
@@ -790,6 +853,8 @@ _match_hint () {
     _HINT_TOOL="" _HINT_STRATEGY=""
     [[ "${_OPT_no_hints:-0}" -eq 1 ]] && return 1
     [[ -f "${HINTS_FILE:-}" ]] || return 1
+    # (a command that names no strategy passes no row over: _cmd_resolve)
+    [[ -n "$_CMD" && -z "$_CMD_KNOWN" ]] && _cmd_resolve
     local _mh_first="" _mh_line _mh_src="$text" _mh_found=0
     if (( ${#text} > 65536 )); then
         # BIG input: look for the first non-blank line among the WHOLE lines
@@ -2813,8 +2878,13 @@ run_explain_mode () {
 
     echo ""
     echo "Tested: $tested  Matched: $matched  Skipped: $skipped"
+    _cmd_resolve
     case "$_CMD_STATE" in
-        used)  echo "Command: '$_CMD_SHOWN' — a strategy written for it ranks ${_CMD_BOOST} points higher, one written for another command ${_CMD_MARGIN} lower (the order above)." ;;
+        used)  if [[ "$_CMD_KNOWN" == 0 ]]; then
+                   echo "Command: '$_CMD_SHOWN' — no strategy and no hints.tsv row is written for it: nothing ranks lower (the order above is the content's own)."
+               else
+                   echo "Command: '$_CMD_SHOWN' — a strategy written for it ranks ${_CMD_BOOST} points higher, one written for another command ${_CMD_MARGIN} lower (the order above)."
+               fi ;;
         hint)  echo "Command hint: '$_CMD_SHOWN' — a strategy written for it ranks ${_CMD_BOOST} points higher (the order above); nothing ranks lower." ;;
         relay) echo "Command: '$_CMD_SHOWN' only relays another command's output: not used." ;;
     esac
@@ -2879,4 +2949,8 @@ run_explain_mode () {
         done < <(printf '%s' "$_ex_recs" | LC_ALL=C sort -t'|' -k1,1nr -k2,2n -k3,3)
         [[ -n "$_held" ]] && echo "  (no candidate replaces it; '$_held' stays)"
     fi
+    # The report is complete: explain exits 0 whatever it found. (Without
+    # this the status was the last test's above — 1 whenever no candidate
+    # was held for its consistency — and the engine runs under `set -e`.)
+    return 0
 }

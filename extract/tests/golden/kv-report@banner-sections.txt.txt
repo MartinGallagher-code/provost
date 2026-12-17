@@ -1,0 +1,25 @@
+entry1.section labels
+entry1.key org.label-schema.build-arch
+entry1.value amd64
+entry2.section labels
+entry2.key org.label-schema.schema-version
+entry2.value 1.0
+entry3.section labels
+entry3.key org.label-schema.usage.apptainer.version
+entry3.value 1.3.0
+entry4.section deffile
+entry4.key bootstrap
+entry4.value docker
+entry5.section deffile
+entry5.key from
+entry5.value ubuntu:22.04
+entry6.section environment
+entry6.key 
+entry6.value export LC_ALL=C
+entry7.section environment
+entry7.key 
+entry7.value export PATH=/opt/conda/bin:$PATH
+entry8.section runscript
+entry8.key 
+entry8.value exec python3 /opt/train.py "$@"
+total_entries 8

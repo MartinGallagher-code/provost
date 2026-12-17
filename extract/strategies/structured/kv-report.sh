@@ -4,9 +4,9 @@
 
 ## Name: kv-report
 ## Description: Multi-section key/value reports — `key: value` lines, bare `Label:` lists, titled sections, wrapped values — as one lossless key/value table (the engine's coverage RESCUE parser)
-## Version: 1.1
+## Version: 1.2
 ## Priority: 98
-## Confidence-Max: 81
+## Confidence-Max: 83
 ## Sample: samples/kv-report/basic.txt
 
 # Environment and diagnostic dumps mix scalar `key: value` lines with LIST
@@ -68,7 +68,8 @@
 # one wide row — a column per key, named `section.key` — like the other
 # single-record kv parsers; anything else is the long table above.
 #
-# RESCUE ONLY — except a report holding a SIGN GRID (below). A KV report is
+# RESCUE ONLY — except a report holding a SIGN GRID, and a document sectioned
+# by `== NAME ==` banners (below). A KV report is
 # too common a shape to compete in the ordinary ranking, where it would take
 # inputs from more specific parsers. The engine
 # runs this strategy only as the COVERAGE RESCUE (lib/_discovery.sh, see
@@ -80,6 +81,22 @@
 # feature list printed in columns (`vim --version`). Each token becomes a row
 # (key = the name, value = its sign) under the grid's `…:` title line as its
 # section; the banner and `key: value` lines around it are read as usual.
+#
+# BANNER SECTIONS (PV-065): two or more `== NAME ==` lines (exactly two
+# equals each side: apptainer inspect's `== labels ==` / `== runscript ==`)
+# section the document. The engine's preprocessing drops a LONE such line as
+# decoration but keeps two or more (lib/_helpers.sh), and this parser reads
+# the document, ranked at 83: each banner is a TITLE, so its name is the
+# `section` of every row below it, up to the next banner:
+#
+#   section    key                         value
+#   labels     org.label-schema.build-date 2026-07-01T10:00:00Z
+#   runscript                              python3 /opt/train.py
+#
+# (One `== NAME ==` as the first line also qualifies: that is how a --multi
+# block of such a document starts.) Dropping the banners lost every section's
+# name, and no other parser reads the banner as a title: they would take it
+# for a data row.
 
 _KVR_AWK='
 function indent_of(s,   i, c, w, n) {
@@ -213,15 +230,20 @@ END {
         i = j - 1
     }
     if (ENVIRON["_KVR_MODE"] == "detect") {
+        nbn = 0; fbn = 0; seenl = 0
         for (i = 1; i <= n; i++) {
             if (kind[i] == "K") nk++
             else if (kind[i] == "H") nh++
             else if (kind[i] == "O") no++
+            # `== NAME ==` section banners: how many, and is the first
+            # non-blank line one (see BANNER SECTIONS in the header)
+            if (raw[i] ~ /^[ \t]*==[ \t]+[A-Za-z0-9][^=]*[ \t]+==[ \t]*$/) { nbn++; if (!seenl) fbn = 1 }
+            if (raw[i] ~ /[^ \t\r]/) seenl = 1
         }
         tot = nk + nh + no
         # a kv report: several key lines, and they are a real share of it
         ok = (nk >= 2 && nk + nh >= 3 && (nk + nh) * 100 >= tot * 30)
-        print (ok ? (ngrid ? "grid" : "yes") : "no")
+        print (ok ? (ngrid ? "grid" : "yes") : "no") " " ((nbn >= 2 || fbn) ? "banners" : "-")
         exit
     }
     # RIGHT-ALIGNED keys (`     Raid Level : raid5` over `   Raid Devices : 4`):
@@ -342,8 +364,9 @@ END {
 strategy_detect () {
     local text="$1"
     _STRATEGY_CONFIDENCE=0
-    # RESCUE ONLY (see header) — with one exception: a report that holds a
-    # SIGN GRID (a `+feature` / `-feature` list laid out in columns, under a
+    # RESCUE ONLY (see header) — with two exceptions. A document sectioned by
+    # `== NAME ==` banners is ranked (BANNER SECTIONS in the header). And a
+    # report that holds a SIGN GRID (a `+feature` / `-feature` list laid out in columns, under a
     # banner and over `key: value` lines: `vim --version`) is ranked too. No
     # other parser reads that shape: a whitespace-table parser takes the grid
     # for a table (aligned-columns, 65) and glues the banner and the
@@ -351,18 +374,34 @@ strategy_detect () {
     # never fires. The grid check is narrow (3+ lines of nothing but signed
     # names, 12+ of them), so the ordinary ranking only meets this parser on
     # that shape.
-    local _rescue=0
+    local _rescue=0 _grid=1 _bnr=0
     [[ "${_FR_RESCUE:-0}" -eq 1 || "${_OPT_strategy:-}" == kv-report ]] && _rescue=1
+    # PREFILTER (exact) for a banner document: a `== NAME ==` line holds
+    # `== ` and ` ==`
+    [[ "$text" == *"== "*" =="* ]] && _bnr=1
     if [[ $_rescue -eq 0 ]]; then
         # PREFILTER (exact): a sign grid needs a line opening with `+` / `-`
         # and a signed name after a blank
-        [[ "$text" == *$'\n'[-+]* || "$text" == [-+]* ]] || return 1
-        [[ "$text" == *[[:blank:]][-+][A-Za-z_]* ]] || return 1
+        [[ "$text" == *$'\n'[-+]* || "$text" == [-+]* ]] || _grid=0
+        [[ "$text" == *[[:blank:]][-+][A-Za-z_]* ]] || _grid=0
+        [[ $_grid -eq 1 || $_bnr -eq 1 ]] || return 1
     fi
-    [[ "$text" == *:* || "$text" == *" = "* ]] || return 1
-    local _v
+    # (a banner document need not hold a single key line: its sections may
+    # be plain text, a script, a list)
+    [[ $_bnr -eq 1 || "$text" == *:* || "$text" == *" = "* ]] || return 1
+    local _v _vb
     _v="$(printf '%s\n' "$text" | _KVR_MODE=detect LC_ALL=C awk "$_KVR_AWK")"
+    _vb="${_v#* }"; _v="${_v%% *}"
     if [[ $_rescue -eq 0 ]]; then
+        if [[ "$_vb" == banners ]]; then
+            # (83: the section banners are a distinctive syntax — format-
+            # specific tier — and with them in the text no other parser reads
+            # the document whole: the lax shape parsers at 80 take a banner for
+            # a data row, or a key/value parser drops it)
+            _STRATEGY_CONFIDENCE=83
+            _STRATEGY_CONFIDENCE_REASON="sections under == NAME == banners"
+            return 0
+        fi
         [[ "$_v" == grid ]] || return 1
         # (81: a distinctive syntax — format-specific tier — just above the
         # lax shape parsers at 80 that otherwise take it, indented-hierarchy
@@ -371,7 +410,7 @@ strategy_detect () {
         _STRATEGY_CONFIDENCE_REASON="key/value report with a +/- feature grid"
         return 0
     fi
-    [[ "$_v" == yes || "$_v" == grid ]] || return 1
+    [[ "$_v" == yes || "$_v" == grid || "$_vb" == banners ]] || return 1
     _STRATEGY_CONFIDENCE=70
     _STRATEGY_CONFIDENCE_REASON="key/value report with list sections (coverage rescue)"
     return 0

@@ -200,12 +200,17 @@ Filtering & Selection:
                           row for NAME is preferred to an earlier row for another
                           tool, and one for another tool that routes to a
                           tool-specific strategy is passed over. A relay (cat,
-                          echo, printf, ssh, a shell, grep ...) names no format
-                          and is ignored. With --emit-meta, a second stderr line:
+                          echo, printf, ssh, a shell, grep, a launcher such as
+                          srun, mpirun or pdsh ...) names no format and is
+                          ignored. A NAME no strategy or hints.tsv row is
+                          written for ranks nothing lower: the content's own
+                          winner stands. With --emit-meta, a second stderr line:
                           __COMMAND_META__<TAB>name<TAB>used|hint|relay<TAB>first<TAB>without<TAB>fit
                           (what ranked first with the name and without it; fit:
-                          for, other, shared or generic -- how the winner stands
-                          to NAME). `## Commands: *` marks a strategy that reads
+                          for, other, unranked, shared or generic -- how the
+                          winner stands to NAME; unranked: written for another
+                          command, while none is written for NAME, so nothing
+                          ranked it lower). `## Commands: *` marks a strategy that reads
                           a format many tools print (csvlook): never demoted.
   --command-hint NAME     A name that may be the command's -- provost's --name or
                           a batch file's NAME, which can as well be a label: a
@@ -876,6 +881,15 @@ _CLEAN_TEXT_DONE=0
 ##
 
 if [[ $_OPT_explain -eq 1 ]]; then
+    # An input with no non-blank line (an empty or newline-only FILE; the
+    # stdin path above already refuses one) has nothing to explain: say so,
+    # and exit as stdin does for the same input, instead of running every
+    # detector on nothing (PV-065: help-columns divided by its zero line
+    # count, which gawk and BSD awk stop on).
+    if [[ "$text" != *[![:space:]]* ]]; then
+        _log_error "The input is empty (no non-blank line): there is nothing to explain."
+        exit 1
+    fi
     run_explain_mode
     exit 0
 fi

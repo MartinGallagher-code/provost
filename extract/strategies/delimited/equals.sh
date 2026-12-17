@@ -4,7 +4,7 @@
 
 ## Name: equals
 ## Description: Extract field=value pairs from equals-delimited data
-## Version: 1.3
+## Version: 1.4
 ## Priority: 65
 ## Confidence-Max: 75
 ## Sample: samples/equals/basic.txt
@@ -226,10 +226,12 @@ _strat_equals_extract_awk () {
             sub(/^ +/, "", s)
             if (substr(s, 1, 2) == "* ") s = substr(s, 3)
             i = index(s, "="); key = substr(s, 1, i - 1); val = substr(s, i + 1)
+            # (the key trimmed of its padding first, as in the bash loop)
+            sub(/^[ \t]+/, "", key); sub(/[ \t]+$/, "", key)
             if (key == "") next
             if (length(key) > 50) { if (key ~ /[^ -~]/) { bail = 1; exit 3 }; next }
             if (key ~ /^[0-9]/) next
-            gsub(/ /, "_", key); sub(/^_/, "", key); sub(/_$/, "", key)
+            gsub(/ /, "_", key)
             sub(/^ +/, "", val); sub(/ +$/, "", val)
             if (val == "") val = "\"\""
             # restore_text_values: sentinels -> "_" in the name, back to
@@ -334,6 +336,15 @@ strategy_extract () {
         key="${_stripped%%=*}"
         value="${_stripped#*=}"
 
+        # Trim the key's padding — every leading and trailing blank — before
+        # anything else looks at it (PV-065): an aligned `a        = 1`
+        # (sysctl-style listings pad keys to one column) is the key `a`. Only
+        # the spaces INSIDE the key then become `_`. (This used to turn every
+        # space into `_` and strip one `_` at each end, which left `a_______`
+        # and took the real leading `_` off a key such as `_=/usr/bin/env`.)
+        key="${key#"${key%%[![:blank:]]*}"}"
+        key="${key%"${key##*[![:blank:]]}"}"
+
         # Skip if key is empty or too long
         [[ -z "$key" ]] && continue
         [[ ${#key} -gt 50 ]] && continue
@@ -343,8 +354,6 @@ strategy_extract () {
 
         # Clean up key and value
         key="${key// /_}"
-        key="${key#_}"
-        key="${key%_}"
 
         while [[ "$value" == " "* ]]; do value="${value# }"; done
         while [[ "$value" == *" " ]]; do value="${value% }"; done
