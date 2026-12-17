@@ -3860,7 +3860,8 @@ check "a .store_format that is not a number is refused too (exit 3)" "3" "$(PROV
 check "...naming what it holds" "holds 'v5'" "$(fxp ls)"
 
 FX="$(fx_open 3)"
-check "format 3: store check names PV-015's rows without failing them" "known fault (PV-015)" "$(fxp store check)"
+check "format 3: store check names PV-015's rows without failing them" "format 3's known fault, put right by the migration to format 4" "$(fxp store check)"
+check_not "...and names no ticket: provost is public, its tickets are not (PV-068)" "PV-0" "$(fxp store check)"
 FX="$(fx_open 4)"
 check "format 4: a truncated capture's kept input is found beside the moved store" "1 truncated, kept input checked" "$(fxp store check)"
 check "format 4: the fixture keeps the PV-021 fields" "raw_sha256" "$(cat "$FX/store/captures/c0007/meta.tsv")"
