@@ -1,5 +1,26 @@
 # provost — Changelog
 
+## 2.29.1 — 2026-12-17 — no ticket id in the docs, the man page or the API's docstrings (PV-069)
+
+`VERSION` 2.29.0 → 2.29.1, and the `man/provost.1` header. Docs only:
+provost is public and its tickets are not, so what a user reads names
+none. 2.28.2 did this for what provost prints.
+
+- **The docs read without ticket ids.** The README, `docs/` (usage, the
+  store format, templates, the design notes, the benchmark and research
+  reports, the archive), the READMEs under `extract/`, `ml/` and `tests/`,
+  the two strategy changelogs and the `provost_data` docstrings. Where an id
+  stood for the work, the text now says what the work was or which release
+  it came in. The landscape research report
+  (`docs/research-2026-11-12-landscape.md`) numbers its five
+  recommendations instead of naming them by ticket, and says what each
+  already-done item is.
+- **A check keeps them out.** `tests/check_no_ticket_ids.sh` fails, naming
+  the line, if a tracked Markdown page (other than this file, `HANDOFF.md`
+  and `CLAUDE.md`), the man page or `src/provost_data/` names a ticket id;
+  the quick-checks job runs it. `CLAUDE.md` says so beside the rule on
+  links. The man page had none, and neither does any `--help`.
+
 ## 2.29.0 — 2026-12-17 — nineteen fixes from the book's run of 2.28.1: store safety, bookkeeping, stats, the engine, the terminal and the docs (PV-049–PV-067)
 
 `VERSION` 2.28.2 → 2.29.0, and the `man/provost.1` header. Minor: new

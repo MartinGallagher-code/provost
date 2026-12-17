@@ -1,6 +1,6 @@
 # Changelog -- HPC Strategies
 
-## 2026-11-10 (PV-030: HPC benchmark outputs)
+## 2026-11-10 (HPC benchmark outputs)
 - Added `hpl.sh` -- one row per HPL test (tv, matrix_n, nb, p, q, time_s, gflops, residual, check; start/end time and, under a FAILED check, the norms, where printed); HPL 2.x and HPC Challenge's HPL section
 - Added `stream.sh` -- one row per STREAM kernel from the full printout (function, best_rate_mb_s, avg/min/max_time_s, array_size, threads, validation)
 - Added `ior.sh` -- one row per IOR Results row (test, access, bw_mib_s, iops, latency_s, block_kib, xfer_kib, open_s, wr_rd_s, close_s, total_s, iter); IOR 3.x and 4.x

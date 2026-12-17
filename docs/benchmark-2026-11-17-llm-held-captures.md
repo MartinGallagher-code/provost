@@ -1,6 +1,6 @@
 # `--llm` through the real API on the 38 held captures of rounds 2-4
 
-**2026-11-17 (PV-007).** HANDOFF 0i's first two steps: run `--llm` with a real
+**2026-11-17.** HANDOFF 0i's first two steps: run `--llm` with a real
 key over the 38 captures held in rounds 2 to 4, rate the templates, and grow
 `extract/llm/templates/` from the ones that prove good. The engine is `main` @
 bc1679ef, provost 2.24.0. The pipeline is the default one: `learn`, the skip
@@ -17,7 +17,7 @@ Everything is in the repo:
   `tests/benchmark/llm-held/summary.tsv`
 - the templates `--llm` wrote for all 35 captures sent, and the API log
   (one line per reply, with its usage): at the commit named in
-  `tests/benchmark/README.md` ("LLM run records"), out of the tree as PV-042 set
+  `tests/benchmark/README.md` ("LLM run records"), out of the tree as 2.22.1 set
 - the inputs: `tests/benchmark/round{2,3,4}/inputs/`
 - the criteria: `tests/benchmark/round4/CRITERIA.md`, unchanged
 
@@ -94,7 +94,7 @@ reads well, so each one was also run against all 3,733 inputs in
 - each shipped template is the one `find` picks for the capture it was written
   from, at full coverage;
 - each benchmark input is read by its template;
-- no PV-007 template scores 0.5 or more on any corpus input.
+- no template from this run scores 0.5 or more on any corpus input.
 
 That last test fails on 49 corpus inputs with update-alternatives-query put
 back. `tests/smoke.sh` checks one end to end through the CLI with no `--llm`:

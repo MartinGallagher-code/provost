@@ -201,7 +201,7 @@ Two things the iMac runs found:
   the one shipped with the Python packages. `OMP_NUM_THREADS=1 ...
   fold_eval.py ... --threads 1` works around it; a fold then scores in about
   80 s. `train_lm.py` never loads LightGBM, so it is unaffected. (Fixed
-  2026-11-04, PV-014: `fold_eval.py` now trains the torch learner in a
+  2026-11-04: `fold_eval.py` now trains the torch learner in a
   child process of its own, so the workaround is no longer needed.)
 
 ## How many layers does it need? (iMac, 2026-10-30/31)
@@ -397,7 +397,7 @@ how well it reads lines.
 `PROVOST_LAYOUT_LM`), as a better second reader for the captures the engine
 holds. The engine stays the first reader.
 
-## An arbiter fitted to the LM (PV-012, 2026-11-11)
+## An arbiter fitted to the LM (2026-11-11)
 
 With the LM labelling, `--model` used no arbiter: the one it had
 (`extract/model/arbiter.json`) was fitted to the trees' probabilities. This

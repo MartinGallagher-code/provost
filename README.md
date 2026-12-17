@@ -109,7 +109,7 @@ file would, and about 7% more at a million rows (`tests/perf/load-time.py`).
 `provost show NAME --format csv|json|ndjson|md|tsv|table` writes a dataset for
 another tool; the names and shapes are quarterdeck's `qd show --format` ones.
 JSON is an array of objects (NDJSON one a line) with a blank cell as `null`,
-never `""` or 0; values are strings until column types land (PV-040). CSV is
+never `""` or 0; values are strings until column types land. CSV is
 RFC 4180. `latest` is the newest capture and `latest~N` the Nth before it,
 wherever a capture ID is taken (`show --capture`, `source`, `diff`, `annotate`,
 `rm --capture`, ...), so a script never reads `provost log` for an id. The

@@ -103,6 +103,8 @@ jobs:
             [ -f "$f" ] || { echo "missing $f"; missing=1; }
           done
           exit $missing
+      - name: no ticket id in the docs, the man page or the API's docstrings
+        run: bash tests/check_no_ticket_ids.sh
       - name: transform unit test
         run: bash transform/tests/test_melt.sh
       - name: units unit test (--units base, PV-032)

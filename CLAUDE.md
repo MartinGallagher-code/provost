@@ -31,6 +31,10 @@ version says where it is written.
 
 The board is private: never link it, or any `claude.ai` page, from this
 repository or anything public made from it. Link only to public things.
+No ticket id goes in what a user reads either: the README, `docs/`, every other
+Markdown page, the man page, `--help` and anything provost prints, and the Python
+API's docstrings. `CHANGELOG.md`, `HANDOFF.md`, this file, code comments and tests
+may name them (`tests/check_no_ticket_ids.sh`).
 
 ## Repository layout
 

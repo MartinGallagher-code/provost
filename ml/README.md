@@ -29,14 +29,14 @@ they mean are in
 | `train_grid.py` | `GridNet`, a ~279k-parameter axial model (row convolutions, column attention) that learns its own features; `crossval.py --learner grid` scores it | numpy, torch |
 | `train_lm.py` | a tiny pretrained language model (SmolLM2-135M, LoRA) fine-tuned to the same two answers: the capture is echoed so a causal model sees the rows below a header, and each line is cut at its candidates before tokenizing; `fold_eval.py --learner lm` scores it. Results: `docs/lm-2026-10-29-tiny-labeller.md` | torch, transformers, peft (CPU is enough) |
 | `export_grid.py` | writes GridNet's float16 weights for `extract/model/gridnet.py` (numpy-only forward pass) and checks it matches torch | numpy, torch |
-| `gen/` | 295 format generators written by Claude (`gen/tools/`, one real tool each, all from tool families the corpus doesn't have; `sci_ior` and `sci_osu_latency` were removed when PV-030 put IOR and OSU in the corpus), the `Doc` builder they use (`gen/lib.py`), and `gen/run.py`, which checks them and writes `ml/data/gen.jsonl` | stdlib |
+| `gen/` | 295 format generators written by Claude (`gen/tools/`, one real tool each, all from tool families the corpus doesn't have; `sci_ior` and `sci_osu_latency` were removed when the HPC benchmark set put IOR and OSU in the corpus), the `Doc` builder they use (`gen/lib.py`), and `gen/run.py`, which checks them and writes `ml/data/gen.jsonl` | stdlib |
 | `fold_eval.py` | one cross-validation fold scored against the LLM labels: the quick development yardstick for learners and extra training sets | numpy, lightgbm, scikit-learn (+ torch for GridNet; + transformers, peft for `--learner lm`) |
 | `crossval.py` | whole-corpus comparison with the engine: 5-fold cross-validation by family, plus a blind A/B sheet of disagreements for independent judging | numpy, lightgbm |
 | `adjudicated.py` | the answer keys that don't come from the engine: builds and scores `eval/adjudicated-*.jsonl` (150 blind A/B verdicts) and `eval/gold-*.jsonl` (300 hand-labelled lines) | stdlib |
 | `eval/` | those sets, plus the LLM labels of the whole corpus (`llm-labels-*.jsonl.gz`) and the pilot's labels and review sheet (`llm-pilot-*`) — committed, because they are review work, not regenerable | data |
 | `export_model.py` | compiles the trained trees into `extract/model/layout-model.json.gz` (the shipped model) | lightgbm |
 | `export_lm.py` | turns a `train_lm.py` model into the numpy runtime's (`extract/model/lm_numpy.py`): the adapter merged, 8-bit weights in `.npz` shards, the tokenizer for `extract/model/bpe.py`; `--check N` compares it with torch. The `provost-model` package is its output | torch, transformers, peft, numpy |
-| `arbiter.py` | picks the engine's or the model's split per line, and for the tiny LM its header-or-row call too (logistic regressions), fitted on out-of-fold predictions and scored nested by fold: the trees' `extract/model/arbiter.json`, the LM's `arbiter-lm.json` (PV-012) | numpy, scikit-learn to train |
+| `arbiter.py` | picks the engine's or the model's split per line, and for the tiny LM its header-or-row call too (logistic regressions), fitted on out-of-fold predictions and scored nested by fold: the trees' `extract/model/arbiter.json`, the LM's `arbiter-lm.json` | numpy, scikit-learn to train |
 | `show.py` | prints labelled examples for eyeballing | stdlib |
 | `llm/GUIDE.md` | the labelling guide the LLM teacher follows (also the API run's system prompt) | text |
 | `llm/check.py` | validates one LLM label and turns it into roles + field starts | stdlib |
@@ -67,7 +67,7 @@ python3 -m venv .venv && .venv/bin/pip install numpy lightgbm \
 .venv/bin/python ml/fold_eval.py --fold 0 --learner lm --lm-load ml/models/lm-f0/best
 .venv/bin/python ml/train_lm.py --fold 0 --epochs 2 --layers 6 --save ml/models/lm6-f0   # the first 6 of 30 layers: 51M weights
 .venv/bin/python ml/export_lm.py --model ml/models/lm-all-l18 --out ../provost_model/src/provost_model/model --check 200   # the provost-model package
-# the LM's arbiter (PV-012): five fold models of the shipped recipe (~45 min each on 4 cores), each fold's
+# the LM's arbiter: five fold models of the shipped recipe (~45 min each on 4 cores), each fold's
 # held-out predictions with their role probabilities, then a fit pinned to the installed provost-model
 for k in 0 1 2 3 4; do .venv/bin/python ml/train_lm.py --fold $k --epochs 2 --layers 18 --save ml/models/lm18-f$k; done
 for k in 0 1 2 3 4; do .venv/bin/python ml/fold_eval.py --fold $k --learner lm --lm-load ml/models/lm18-f$k --out ml/data/oof-lm-f$k.jsonl; done
@@ -75,7 +75,7 @@ for k in 0 1 2 3 4; do .venv/bin/python ml/fold_eval.py --fold $k --learner lm -
     --for-model provost-model --save extract/model/arbiter-lm.json   # DIR: engine --batch --generic metas
 # a new provost-model can carry its own: export_lm.py ... --arbiter FILE writes it into the export as arbiter.json
 # fold_eval keeps LightGBM and torch in separate processes (the torch learner trains in a
-# spawned child): on macOS their two libomp copies in one process crashed it (PV-014)
+# spawned child): on macOS their two libomp copies in one process crashed it
 python3 -m unittest discover -s ml/tests         # stdlib tests
 # LLM teacher (needs `pip install anthropic` and ANTHROPIC_API_KEY; ~$25 for the corpus):
 python3 ml/llm/label.py --all --batch            # -> ml/data/llm/<tool>.json (+ usage.jsonl)

@@ -2,7 +2,7 @@
 
 Two templates and their test fixtures from
 [ntc-templates](https://github.com/networktocode/ntc-templates) 9.3.0, for
-`ml/tests/test_templates.py` (PV-039): provost's TextFSM support must read
+`ml/tests/test_templates.py`: provost's TextFSM support must read
 each capture into the records ntc-templates expects.
 
 | File | From |
