@@ -5,8 +5,8 @@ The history that used to live here (2026-07 → 2026-09-16, ~100 KB) is in git:
 
 ## Present state (2026-10-23; commands and store format updated 2026-10-28; `batch` and four readers 2026-10-29)
 
-**provost 2.28.1 is everything through 2026-12-15** (`VERSION`, man header,
-the `## 2.28.1` section at the top of CHANGELOG): 2.4.0 (BN-002), the HPC
+**provost 2.28.2 is everything through 2026-12-17** (`VERSION`, man header,
+the `## 2.28.2` section at the top of CHANGELOG): 2.4.0 (BN-002), the HPC
 benchmark outputs (PV-030, below, 2.5.0), the generalisation decision record
 (PV-006, 2.5.1: docs only, see "Next steps" 1e), the two `--llm` gate rules
 (PV-010, 2.5.2, below) and auto-multi's retuned guards (PV-013, Next steps 1f;
@@ -47,7 +47,8 @@ steps 1x; 2.27.0); a small capture filed in a fraction of the time, by one
 ceiling scan and a dataset's own strategy tried first (QD-056, Next steps
 1y; 2.28.0); a contributor licence agreement, `CLA.md`, with
 `CONTRIBUTING.md` and a pull request template (PV-047; 2.28.1, docs
-only). 2.4.0 added `provost
+only); and no ticket id in anything provost prints, since provost is public
+and its tickets are not (PV-068; 2.28.2). 2.4.0 added `provost
 verify` and input hashes (PV-026), the run manifest (PV-020) and the
 2026-11-04 to 2026-11-09 fixes to 2.3.0. **From 2.4.0 on every change moves
 the version** (`CLAUDE.md`, "Every change moves the version";

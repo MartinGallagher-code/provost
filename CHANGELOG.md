@@ -1,5 +1,21 @@
 # provost — Changelog
 
+## 2.28.2 — 2026-12-17 — no ticket ids in what provost prints (PV-068)
+
+`VERSION` 2.28.1 → 2.28.2, and the `man/provost.1` header. Patch: wording.
+provost is public and its tickets are not, so nothing it prints names one.
+The provost book prints its output, which is how PV-015 reached the book
+(books BK-026).
+
+- `provost`: the format 3 → 4 step of `provost store migrate`'s plan, and
+  `provost store check`'s note on format 3's known fault, no longer name
+  PV-015.
+- `tools/offline_bundle.py`: its `--help` no longer names PV-025.
+- `CLAUDE.md`: the private board's link is replaced by the rule never to
+  link it or any `claude.ai` page from this repository (shared_tools ST-048).
+- `tests/smoke.sh`: the format 3 check matches the new wording, and a new
+  check fails if `store check` names a ticket.
+
 ## 2.28.1 — 2026-12-15 — a contributor licence agreement (PV-047)
 
 `VERSION` 2.28.0 → 2.28.1, and the `man/provost.1` header. Patch: docs
