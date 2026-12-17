@@ -4152,6 +4152,41 @@ cp "$PROVOST" "$SLM/provost"
 check "a copy with no VERSION reports the fallback" "provost 0.0.0-unknown" "$("$SLM/provost" --version | head -n 1)"
 fi
 
+if _part group-modes; then
+# A group-shared store (umask 002) stays group-readable when provost rewrites
+# a store file through a temporary file (PV-051): the reconcile, the #_K
+# rename of an old dataset, rm's provenance prune, annotate and rm --capture.
+GMWS="$(mktemp -d)/.gm"
+gm () { ( umask 002; PROVOST_WORKSPACE="$GMWS" "$PROVOST" "$@" ); }
+gm_mode () { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+gm run --name free printf '              total   used   free   shared   buff/cache   available\nMem:  15943   2456   9876   123   3610   13234\n' >/dev/null 2>&1
+gm run --name free printf '              total   used   free\nMem:  16000   3050   8500\n' >/dev/null 2>&1
+check "the reconcile happened (one dataset)" "1" "$(ls "$GMWS/datasets" | grep -c '^free')"
+check "a reconciled dataset keeps mode 664 under umask 002" "664" "$(gm_mode "$GMWS/datasets/free.tsv")"
+printf 'name,#\nether1,0\n' | gm --sync --name hash >/dev/null 2>&1
+sed -i '1s/#_2$/#/' "$GMWS/datasets/hash.tsv"
+tgit "$GMWS" add -A >/dev/null 2>&1; tgit "$GMWS" commit -qm "an old dataset with two # columns" >/dev/null 2>&1
+printf 'name,#\nether3,2\n' | gm --sync --name hash >/dev/null 2>&1
+check "the #_K rename happened" "#	capture	n	name	#_2" "$(head -1 "$GMWS/datasets/hash.tsv")"
+check "a dataset given #_K keeps mode 664 under umask 002" "664" "$(gm_mode "$GMWS/datasets/hash.tsv")"
+gm annotate c0001 note=x >/dev/null 2>&1
+check "annotations.txt is mode 664 under umask 002" "664" "$(gm_mode "$GMWS/captures/c0001/annotations.txt")"
+gm annotate c0001 note=y >/dev/null 2>&1
+check "...and stays so when annotate rewrites it" "664" "$(gm_mode "$GMWS/captures/c0001/annotations.txt")"
+gm rm -f hash >/dev/null 2>&1
+check "rm took the dataset" "no" "$([[ -f "$GMWS/datasets/hash.tsv" ]] && echo yes || echo no)"
+check "provenance.tsv keeps mode 664 when rm prunes it" "664" "$(gm_mode "$GMWS/provenance.tsv")"
+gm rm -f --capture c0002 >/dev/null 2>&1
+check "rm --capture rewrote free, keeping c0001" "9876" "$(cat "$GMWS/datasets/free.tsv")"
+check_not "...taking c0002's rows" "c0002" "$(cut -f2 "$GMWS/datasets/free.tsv")"
+check "...and free.tsv is still mode 664" "664" "$(gm_mode "$GMWS/datasets/free.tsv")"
+# A file of a stricter mode keeps it: the helper copies the old mode.
+chmod 640 "$GMWS/provenance.tsv"
+gm run --name other printf 'a b\n1 2\n' >/dev/null 2>&1
+gm rm -f other >/dev/null 2>&1
+check "a rewrite keeps a file's own mode (640)" "640" "$(gm_mode "$GMWS/provenance.tsv")"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do

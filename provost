@@ -542,6 +542,18 @@ _WS_REAL=""; _WS_REAL_FOR=""
 # itself writes (or `provost import`'s clone does). Anything else: refuse.
 _perm_bits () { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || true; }
 _owner_uid () { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null || true; }
+# _replace_file TMP DEST — move TMP over DEST, giving TMP DEST's mode first
+# (or, for a new DEST, the mode the umask gives a new file). A rewrite through
+# mktemp would otherwise leave DEST 0600, and a group-shared store's other
+# members could no longer read it (PV-051). Every rewrite of a store file
+# through a temporary file goes through here.
+_replace_file () {
+    local tmp="$1" dest="$2" m=""
+    [[ -e "$dest" ]] && m="$(_perm_bits "$dest")"
+    [[ "$m" =~ ^[0-7]{3,4}$ ]] || m="$(printf '%o' $(( 8#666 & ~8#$(umask) )))"
+    chmod "$m" "$tmp" 2>/dev/null || true
+    mv -f -- "$tmp" "$dest"
+}
 _vet_store_config () {
     local gd="$PROVOST_WORKSPACE/.git" cfg me p bad
     cfg="$gd/config"
@@ -1177,7 +1189,7 @@ _migrate_drop_total_entries () {
                     print out
                 }
             }' "$f" > "$tmp"; then
-            mv "$tmp" "$f"
+            _replace_file "$tmp" "$f"
         else
             rm -f "$tmp"
         fi
@@ -1218,7 +1230,7 @@ _migrate_add_capture () {
     ' "$prov" "${files[@]}" || { for f in "${files[@]}"; do rm -f "$f.mig"; done; rm -f "$skip"; return 1; }
     for f in "${files[@]}"; do
         [[ -f "$f.mig" ]] || continue
-        if grep -qxF -- "$f" "$skip"; then rm -f "$f.mig"; else mv "$f.mig" "$f"; fi
+        if grep -qxF -- "$f" "$skip"; then rm -f "$f.mig"; else _replace_file "$f.mig" "$f"; fi
     done
     rm -f "$skip"
     return 0
@@ -1260,7 +1272,7 @@ _migrate_fix_capture_column () {
                     s = F[1]; for (i = 2; i <= n; i++) s = s OFS F[i]; print s
                 }
             }' "$prov" "$f" > "$tmp"; then
-            mv "$tmp" "$f"
+            _replace_file "$tmp" "$f"
         else
             rm -f "$tmp"
         fi
@@ -1385,7 +1397,7 @@ _store_fix_row_id () {
                 k = 2; u = "#_" k; while (u in ALL) u = "#_" (++k)
                 ALL[u] = 1; $i = u }
          } { print }' "$f" > "$tmp"; then
-        mv "$tmp" "$f"
+        _replace_file "$tmp" "$f"
     else
         rm -f "$tmp"; return 1
     fi
@@ -1449,7 +1461,7 @@ _store_append () {
                     tail -n +2 "$base" | _core_align_rows "$oh" "$unified"
                     tail -n +2 "$src"  | _core_align_rows "$nh" "$unified"
                 } > "$tmp"; then
-                    mv "$tmp" "$base"
+                    _replace_file "$tmp" "$base"
                 else
                     rm -f "$tmp"; return 1
                 fi
@@ -3010,7 +3022,7 @@ _ingest_parse () {
             [[ -n "$llm_notes" && "${ds_file[uk]}" == "$llm_notes" ]] && continue
             if _core_units_base "${ds_file[uk]}" "${ds_file[uk]}.u" "${ds_file[uk]}.units" \
                 "${ds_strategy[uk]}" "${ds_name[uk]%%.*}" ${name:+"$name"}; then
-                mv "${ds_file[uk]}.u" "${ds_file[uk]}"
+                _replace_file "${ds_file[uk]}.u" "${ds_file[uk]}"
                 [[ -s "${ds_file[uk]}.units" ]] && ds_units[uk]="${ds_file[uk]}.units"
             else
                 rm -f "${ds_file[uk]}.u"
@@ -5557,7 +5569,7 @@ _registry_remove () {
     _lock "$home"
     local tmpf="$reg.tmp.$$.$RANDOM"
     if D="$dir" awk -F'\t' '$1 != ENVIRON["D"]' "$reg" > "$tmpf"; then
-        mv "$tmpf" "$reg"
+        _replace_file "$tmpf" "$reg"
     else
         rm -f "$tmpf"
     fi
@@ -6045,7 +6057,7 @@ cmd_annotate () {
                 { k = $0; sub(/^#%[ \t]*/, "", k); sub(/=.*/, "", k); if (k in S) next; print }' "$af"
         fi
         printf '%s\n' "${lines[@]}"
-    } > "$af.tmp" && mv -- "$af.tmp" "$af"
+    } > "$af.tmp" && _replace_file "$af.tmp" "$af"
     local list; list="$(printf '%s\n' "${keys[@]}" | awk '!s[$0]++' | paste -sd , - | sed 's/,/, /g')"
     _commit "annotate $id: $list"
     _unlock
@@ -6583,7 +6595,7 @@ cmd_rm () {
                 BEGIN { n = split(ENVIRON["RMSET"], r, "\n"); for (i = 1; i <= n; i++) del[r[i]] = 1 }
                 FNR == 1 { print; next }
                 !($2 in del) { print }' "$prov" > "$ptmp"; then
-            mv "$ptmp" "$prov"
+            _replace_file "$ptmp" "$prov"
         else
             rm -f "$ptmp"; die "could not prune provenance.tsv — nothing committed."
         fi
@@ -6636,7 +6648,7 @@ cmd_rm () {
                         print "removed_datasets", removed
                     }' "$d/meta.tsv" > "$d/.meta.tmp" \
                     || { rm -f "$d/.meta.tmp"; die "could not update $d/meta.tsv — nothing committed."; }
-                mv "$d/.meta.tmp" "$d/meta.tsv"
+                _replace_file "$d/.meta.tmp" "$d/meta.tsv"
                 updated=$((updated + 1))
             fi
         done
@@ -6717,13 +6729,13 @@ _rm_cap_apply () {
     for n in ${names[@]+"${names[@]}"}; do
         if [[ -z "${keep[k]}" ]]; then rm -f "$dir/$n.tsv" "$(_types_file "$n")" || return 1
         else
-            mv "$tmpd/ds.${keep[k]}" "$dir/$n.tsv" || return 1
-            if [[ -f "$tmpd/ty.${keep[k]}" ]]; then mv "$tmpd/ty.${keep[k]}" "$(_types_file "$n")" || return 1; fi
+            _replace_file "$tmpd/ds.${keep[k]}" "$dir/$n.tsv" || return 1
+            if [[ -f "$tmpd/ty.${keep[k]}" ]]; then _replace_file "$tmpd/ty.${keep[k]}" "$(_types_file "$n")" || return 1; fi
         fi
         k=$((k + 1))
     done
     rmdir "$(_types_dir)" 2>/dev/null || true
-    if [[ -f "$tmpd/prov" ]]; then mv "$tmpd/prov" "$prov" || return 1; fi
+    if [[ -f "$tmpd/prov" ]]; then _replace_file "$tmpd/prov" "$prov" || return 1; fi
     while IFS= read -r c; do rm -rf "${cap:?}/$c" || return 1; done < "$tmpd/ids"
     # prune and archive --purge (PV-029): their disposal records, appended
     # to the disposal log in the same commit
