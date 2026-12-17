@@ -161,7 +161,9 @@ PROVOST_ALLOWED_SIGNERS="${PROVOST_ALLOWED_SIGNERS:-}" # ssh allowed-signers fil
 # Tiny UI helpers
 # ---------------------------------------------------------------------------
 _is_tty () { [[ -t 2 ]]; }
-if _is_tty; then C_OK=$'\033[32m'; C_DIM=$'\033[2m'; C_ERR=$'\033[31m'; C_RST=$'\033[0m'
+# Colour only on a terminal, and never under NO_COLOR (any value but empty;
+# https://no-color.org, PV-066).
+if _is_tty && [[ -z "${NO_COLOR:-}" ]]; then C_OK=$'\033[32m'; C_DIM=$'\033[2m'; C_ERR=$'\033[31m'; C_RST=$'\033[0m'
 else C_OK=""; C_DIM=""; C_ERR=""; C_RST=""; fi
 info () { [[ "$PROVOST_QUIET" == 1 ]] || printf '%s\n' "$*" >&2; }
 ok ()   { [[ "$PROVOST_QUIET" == 1 ]] || printf '%s ok%s %s\n' "$C_OK" "$C_RST" "$*" >&2; }
@@ -3412,7 +3414,12 @@ _ingest_store () {
                 fi
             fi
             if [[ "$cmd_state" == used && "${cmd_fit:-}" == other ]]; then
-                printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; it won by the margin")"
+                # a reused detection pinned the strategy: nothing was ranked (PV-066)
+                if [[ -n "${detection:-}" ]]; then
+                    printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; the detection was reused, not ranked")"
+                else
+                    printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; it won by the margin")"
+                fi
             fi
         fi
         [[ -n "$redacted" ]] && printf 'redacted\t%s\n' "$redacted"
@@ -3466,7 +3473,7 @@ _ingest_store () {
         if [[ -n "$am_reason" ]]; then
             ok "$id: → ${#out_names[@]} datasets, rows $idrange — segmented: the single parse was $am_reason; the ${#out_names[@]} parts keep $am_cov%:"
             (( am_model > 0 )) && info "      the layout model read $am_model of the parts the engine could not."
-            [[ "$am_kind" == layout-model ]] && info "      the layout model segmented it (the engine's own segmenting did not help: $am_note)."
+            [[ "$am_kind" == layout-model ]] && info "      the layout model segmented it (the engine's own segmenting $([[ -n "$am_note" ]] && echo "did not help: $am_note" || echo "was not tried"))."
             [[ "$am_kind" == llm-template ]] && info "      read by $llm_how${llm_learned:+ (committed with this capture; later captures of the tool are parsed offline)}."
         else
             ok "$id: → ${#out_names[@]} datasets, rows $idrange:"
@@ -3712,12 +3719,17 @@ _cap_stream () {
     w=$!
     disown "$w" 2>/dev/null || true
     set +e
+    # When the watchdog has to SIGKILL the reading (or the command), bash
+    # reports the job on the shell's stderr ("line N: PID Killed ( _cap_ready
+    # ... )"). That report goes to /dev/null; the reading's own messages
+    # reach provost's stderr through fd 8, which the command never sees
+    # (PV-066).
     if (( $# > 0 )); then
-        ( _cap_ready "$tmp"; printf '%s\n' "$BASHPID" > "$tmp/cap.cpid"; exec "$@" ) 2>&1 \
-            | ( trap '' INT TERM HUP; printf '%s\n' "$BASHPID" > "$tmp/cap.rpid"; _cap_read "$mode" "$out" )
-        _CAP_RC="${PIPESTATUS[0]}"
+        { ( _cap_ready "$tmp"; printf '%s\n' "$BASHPID" > "$tmp/cap.cpid"; exec "$@" ) 2>&1 8>&- \
+            | ( trap '' INT TERM HUP; printf '%s\n' "$BASHPID" > "$tmp/cap.rpid"; _cap_read "$mode" "$out" 2>&8 8>&- )
+          _CAP_RC="${PIPESTATUS[0]}"; } 8>&2 2>/dev/null
     else
-        ( trap '' INT TERM HUP; printf '%s\n' "$BASHPID" > "$tmp/cap.rpid"; _cap_read "$mode" "$out" )
+        { ( trap '' INT TERM HUP; printf '%s\n' "$BASHPID" > "$tmp/cap.rpid"; _cap_read "$mode" "$out" 2>&8 8>&- ); } 8>&2 2>/dev/null
     fi
     set -e
     kill -KILL "$w" 2>/dev/null || true
@@ -4789,6 +4801,8 @@ _capture_opt () {
         --plugin-dir)
             [[ $# -ge 2 ]] || usage_die "--plugin-dir needs a directory."
             PROVOST_PLUGIN_DIR="$2"; _CO_N=2 ;;
+        --plugin-dir=*) PROVOST_PLUGIN_DIR="${1#*=}"            # (PV-066)
+            [[ -n "$PROVOST_PLUGIN_DIR" ]] || usage_die "--plugin-dir needs a directory." ;;
         --name)
             [[ $# -ge 2 ]] || usage_die "--name needs a dataset name."
             _O_NAME="$2"; _CO_N=2 ;;
@@ -5370,22 +5384,32 @@ cmd_log () {
     while IFS=$'\t' read -r k b; do
         files+=("$capdir/$b/meta.tsv")
     done < <(printf '%s\n' "${keys[@]}" | sort -n -k1,1)
-    printf '%-6s %-20s %-7s %-14s %-12s %s\n' "ID" "WHEN" "SOURCE" "STRATEGY" "DATASET" "COMMAND" >&2
     # One awk over every meta.tsv (not six per capture). A capture cut short
-    # by a signal (PV-038) says so after its command.
-    awk -F'\t' '
+    # by a signal (PV-038) says so after its command. STRATEGY and DATASET
+    # are as wide as their longest value (at least 14 and 12), so every row
+    # lines up; the heading goes to stderr, and not under PROVOST_QUIET=1
+    # (PV-066).
+    LQ="$PROVOST_QUIET" awk -F'\t' '
         function emit(   c) {
             if (!have) return
             c = v["command"]
             if (v["interrupted"] != "") c = c (c != "" ? "  " : "") "[interrupted: " v["interrupted"] "]"
             # every dataset it fed was removed (rm --no-purge keeps it)
             if (v["dataset"] == "" && v["removed_datasets"] != "") v["dataset"] = "(removed)"
-            printf "%-6s %-20s %-7s %-14s %-12s %s\n", v["id"], v["ts"], v["source"], v["strategy"], v["dataset"], c
+            n++; I[n] = v["id"]; T[n] = v["ts"]; S[n] = v["source"]; G[n] = v["strategy"]; D[n] = v["dataset"]; C[n] = c
+            if (length(G[n]) > wg) wg = length(G[n])
+            if (length(D[n]) > wd) wd = length(D[n])
             split("", v); have = 0
         }
+        BEGIN { wg = 14; wd = 12 }
         FNR == 1 { emit() }
         { k = $1; val = substr($0, length(k) + 2); v[k] = val; have = 1 }
-        END { emit() }' "${files[@]}"
+        END {
+            emit()
+            fmt = "%-6s %-20s %-7s %-" wg "s %-" wd "s %s\n"
+            if (ENVIRON["LQ"] != 1) { printf fmt, "ID", "WHEN", "SOURCE", "STRATEGY", "DATASET", "COMMAND" > "/dev/stderr"; fflush("/dev/stderr") }
+            for (i = 1; i <= n; i++) printf fmt, I[i], T[i], S[i], G[i], D[i], C[i]
+        }' "${files[@]}"
     [[ -z "$cur" ]] || info "the store is restored to $cur — step with: provost next / prev; return with: provost restore latest"
 }
 
@@ -5974,7 +5998,7 @@ cmd_instances () {
     [[ -f "$reg" ]] || { info "no controlled directories yet — 'provost control <dir>'."; return 0; }
     local n; n=$(( $(wc -l < "$reg") - 1 )); (( n < 0 )) && n=0
     (( n > 0 )) || { info "no controlled directories yet — 'provost control <dir>'."; return 0; }
-    printf '%-40s %-20s %s\n' "DIRECTORY" "CONTROLLED_AT" "ACTIVE" >&2
+    [[ "$PROVOST_QUIET" == 1 ]] || printf '%-40s %-20s %s\n' "DIRECTORY" "CONTROLLED_AT" "ACTIVE" >&2
     local d t
     while IFS=$'\t' read -r d t; do
         [[ "$d" == "directory" ]] && continue
@@ -6556,7 +6580,9 @@ cmd_ls () {
     [[ -d "$dir" ]] || { info "no datasets yet — pipe something into 'provost'."; return 0; }
     shopt -s nullglob
     local f name rows any=0 cols typed mixed
-    if (( long )); then printf '%-24s %8s %7s %5s %5s\n' "DATASET" "ROWS" "COLUMNS" "TYPED" "MIXED" >&2
+    # the heading, on stderr, and not under PROVOST_QUIET=1 (PV-066)
+    if [[ "$PROVOST_QUIET" == 1 ]]; then :
+    elif (( long )); then printf '%-24s %8s %7s %5s %5s\n' "DATASET" "ROWS" "COLUMNS" "TYPED" "MIXED" >&2
     else printf '%-24s %8s\n' "DATASET" "ROWS" >&2; fi
     for f in "$dir"/*.tsv; do
         any=1; name="$(basename "$f" .tsv)"
@@ -9757,7 +9783,9 @@ SETTINGS (environment)
     PROVOST_WORKSPACE         use this store, whatever the directory
     PROVOST_ASYNC             1 = always background, 0 = always foreground,
                               unset/auto = background only at a terminal
-    PROVOST_QUIET             1 = no progress / ok messages (as --silent)
+    PROVOST_QUIET             1 = no progress / ok messages, and no headings
+                              on stderr (as --silent)
+    NO_COLOR                  any value: no colour, even at a terminal
     PROVOST_REDACT            0 = store inputs as they come, secrets and all
                               (as --no-redact; default 1: scrub them)
     PROVOST_MIN_CONFIDENCE    file only at this confidence or more (0-101,
@@ -9893,6 +9921,37 @@ _suggest_verb () {
         }'
 }
 
+# _canon_verb WORD -- the command an alias names (src, find, delete, drop),
+# else WORD (PV-067: 'provost help src' gives source's help).
+_canon_verb () {
+    case "$1" in
+        src) echo source ;; find) echo search ;; delete|drop) echo rm ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+# _help_verb ARGS... -- when provost itself is asked for help anywhere on its
+# command line, print the command whose help it is (status 0). The options
+# of run and inject end at their command or FILE, so the parser itself is
+# asked (in a subshell: --help prints the usage and exits); any other
+# command's words are looked through, up to '--' (PV-066).
+_help_verb () {
+    local v="${1:-}" pv out a
+    case "$v" in
+        run|inject) pv="$v"; shift ;;
+        ""|-*) pv=inject ;;
+        *)  v="$(_canon_verb "$v")"
+            _usage_text "$v" >/dev/null 2>&1 || return 1
+            shift
+            for a in "$@"; do
+                case "$a" in --) return 1 ;; -h|--help) printf '%s\n' "$v"; return 0 ;; esac
+            done
+            return 1 ;;
+    esac
+    out="$( _parse_capture_opts "$pv" "$@" 2>/dev/null; echo '<parsed>' )" || return 1
+    [[ -n "$out" && "$out" != *'<parsed>' ]] || return 1
+    printf '%s\n' "$pv"
+}
+
 # ---------------------------------------------------------------------------
 # Dispatch — bare invocation (or a leading option / FILE) means inject.
 # ---------------------------------------------------------------------------
@@ -9901,7 +9960,7 @@ main () {
     case "$verb" in
         help|-h|--help)
             case "${2:-}" in advanced|all|--all|-a) cmd_help_advanced; exit 0 ;; esac
-            if [[ $# -ge 2 ]] && _usage_text "$2" >/dev/null 2>&1; then _cmd_help "$2"; fi
+            if [[ $# -ge 2 ]] && _usage_text "$(_canon_verb "$2")" >/dev/null 2>&1; then _cmd_help "$(_canon_verb "$2")"; fi
             cmd_help; exit 0 ;;
         -V|--version)
             printf 'provost %s\nCopyright (C) 2026 Martin J. Gallagher\nLicense: GPL-3.0-or-later <https://www.gnu.org/licenses/gpl-3.0.html>\nThis is free software: you are free to change and redistribute it.\nThere is no warranty, to the extent permitted by law.\n' "$PROVOST_VERSION"
@@ -9917,7 +9976,12 @@ main () {
     case "$verb ${2:-}" in
         "import "*|"template "*|"archive verify"|"archive import"|"store "*) ;;
         *" -h"|*" --help") ;;
-        *) _refuse_newer_store ;;
+        *)  # --help anywhere on the line (show t --help, run --sync --help) is
+            # answered on a newer store too, never refused (PV-066)
+            local hv a hl=0
+            for a in "$@"; do [[ "$a" == -h || "$a" == --help ]] && { hl=1; break; }; done
+            if (( hl )) && ! ( _refuse_newer_store ) >/dev/null 2>&1 && hv="$(_help_verb "$@")"; then _cmd_help "$hv"; fi
+            _refuse_newer_store ;;
     esac
     # Bare 'provost' on a terminal: there is nothing piped in — show help
     # instead of silently waiting on stdin.

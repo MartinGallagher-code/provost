@@ -18,7 +18,8 @@ unset PROVOST_HOME PROVOST_MIN_CONFIDENCE PROVOST_RECONCILE_OVERLAP PROVOST_QUIE
       PROVOST_MANIFEST_PROFILE PROVOST_MANIFEST_STRICT PROVOST_REDACT PROVOST_ENV PROVOST_ENV_VARS \
       PROVOST_OVERSIZE PROVOST_ARTIFACT_DIR \
       PROVOST_SIGN PROVOST_SIGNING_KEY PROVOST_OPERATOR PROVOST_OBJECT_FORMAT PROVOST_ALLOWED_SIGNERS \
-      LOADEDMODULES SLURM_JOB_ID SLURM_JOBID SLURM_JOB_NODELIST SLURM_NODELIST SLURM_CLUSTER_NAME SLURM_JOB_PARTITION
+      LOADEDMODULES SLURM_JOB_ID SLURM_JOBID SLURM_JOB_NODELIST SLURM_NODELIST SLURM_CLUSTER_NAME SLURM_JOB_PARTITION \
+      NO_COLOR
 # From a non-interactive caller capture is synchronous by default anyway; pin
 # the foreground path explicitly for determinism. The async blocks below
 # override this with --async / env -u PROVOST_ASYNC.
@@ -4607,6 +4608,81 @@ check "a 2 MiB file is hashed in the context manifest when PROVOST_FILES_MAX_SIZ
 check_not "...not skipped" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
 ( cd "$CR/p2" && printf 'a,b\n5,6\n' | crp --name t >/dev/null )
 check "...and skipped above the 1 MiB default" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+fi
+
+if _part terminal; then
+echo "== what provost prints on a terminal (PV-066) =="
+TM="$(mktemp -d)"; TWS="$TM/.tws"
+tp () { PROVOST_WORKSPACE="$TWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+# ttyrun ARGS... -- ARGS run with stdin, stdout and stderr on a terminal; what it printed
+ttyrun () { python3 -c 'import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+out = b""
+while True:
+    try: b = os.read(fd, 4096)
+    except OSError: break
+    if not b: break
+    out += b
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf-8", "replace"))' "$@"; }
+tp run --name t printf 'a b\n1 2\n' >/dev/null
+esc="$(printf '\033')"
+check "on a terminal, provost colours its messages" "yes" \
+    "$(ttyrun env PROVOST_WORKSPACE="$TWS" "$PROVOST" ls -l t 2>&1 | grep -q "$esc" && echo yes || echo no) $(ttyrun env PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+check "NO_COLOR turns the colour off" "no" \
+    "$(ttyrun env NO_COLOR=1 PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+check "...and so does NO_COLOR with any other value" "no" \
+    "$(ttyrun env NO_COLOR=x PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+# the headings of log, ls and instances follow PROVOST_QUIET
+check "log's heading is shown" "ID     WHEN" "$(tp log)"
+check_not "...and not under PROVOST_QUIET=1" "WHEN" "$(PROVOST_QUIET=1 tp log)"
+check "...the rows still are" "c0001" "$(PROVOST_QUIET=1 tp log)"
+check_not "ls's heading is not shown under PROVOST_QUIET=1" "ROWS" "$(PROVOST_QUIET=1 tp ls)"
+check_not "...nor ls -l's" "COLUMNS" "$(PROVOST_QUIET=1 tp ls -l)"
+check_not "...nor instances'" "CONTROLLED_AT" "$(PROVOST_QUIET=1 PROVOST_HOME="$TM/h" tp instances; mkdir -p "$TM/p"; PROVOST_HOME="$TM/h" PROVOST_WORKSPACE="" "$PROVOST" control "$TM/p" >/dev/null 2>&1; PROVOST_QUIET=1 PROVOST_HOME="$TM/h" PROVOST_WORKSPACE="" "$PROVOST" instances 2>&1)"
+# log's columns are as wide as their longest value: every row lines up
+tp run --name a-dataset-with-a-long-name printf 'h1 h2 h3\nx  y  z\nxx yy zz\n' >/dev/null
+lg="$(tp log)"
+check "log lines every row up under its heading" "1" \
+    "$(awk 'NR == 1 { c = index($0, "COMMAND"); next } { print (substr($0, c, 6) == "printf") }' <<< "$lg" | sort -u | tr -d '\n')"
+check "...the long strategy and dataset in full" "a-dataset-with-a-long-name" "$lg"
+# the watchdog's kill prints provost's own message, and no job notice from bash
+cat > "$TM/vdeaf" <<'EOF'
+#!/usr/bin/env bash
+trap '' INT TERM
+echo "a b"; echo "1 2"
+kill -INT -- "-$(ps -o pgid= -p $$ | tr -d ' ')"
+while :; do sleep 0.1; done
+EOF
+chmod +x "$TM/vdeaf"
+wd_out="$(PROVOST_WORKSPACE="$TM/.wd" PROVOST_INTERRUPT_GRACE=1 own_pg "$PROVOST" run --name deaf "$TM/vdeaf" 2>&1; echo "rc=$?")"
+check "a command deaf to SIGTERM too is stopped, and what it printed filed" "rc=130" "$wd_out"
+check "...provost says what it did" "so it was sent SIGTERM" "$wd_out"
+check_not "...and bash prints no job notice" "Killed" "$wd_out"
+# --plugin-dir=DIR, as every option takes both forms
+mkdir -p "$TM/plug"
+check "--plugin-dir=DIR works" "plugin_dir	$TM/plug" \
+    "$(printf 'a,b\n1,2\n' | tp --plugin-dir="$TM/plug" --name pd >/dev/null; cat "$TWS/captures/$(ls "$TWS/captures" | sort | tail -1)/meta.tsv")"
+check "--plugin-dir= with nothing is a usage error (exit 2)" "2" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" --plugin-dir= x.txt)"
+# command_fit says when the detection was reused, not ranked
+CFB="$(mktemp -d)"; CFW="$TM/.cf"
+printf '#!/bin/sh\ncat "%s"\n' "$HERE/corpus/inputs/mpstat.txt" > "$CFB/zz-report"; chmod +x "$CFB/zz-report"
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run zz-report >/dev/null 2>&1
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run zz-report >/dev/null 2>&1
+check "a ranked winner written for another command: it won by the margin" "another command than zz-report; it won by the margin" "$(cat "$CFW/captures/c0001/meta.tsv")"
+check "...a reused detection says so, not that it won" "the detection was reused, not ranked" "$(cat "$CFW/captures/c0002/meta.tsv")"
+check "...(it was reused)" "detection	reused" "$(cat "$CFW/captures/c0002/meta.tsv")"
+# --help anywhere is answered on a store newer than this provost
+echo 99 > "$TWS/.store_format"
+check "show NAME --help is answered on a newer store" "usage: provost show" "$(tp show t --help)"
+check "...with exit 0" "0" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" show t --help)"
+check "run --sync --help too" "usage: provost run" "$(tp run --sync --help)"
+check "a command's own --help is not provost's: still refused (exit 3)" "3" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" run echo --help)"
+check "...and a plain read still is" "3" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" ls)"
+check "help ALIAS gives the command's help" "usage: provost source" "$(tp help src)"
+check "...delete is rm" "usage: provost rm" "$(tp help delete)"
 fi
 
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then

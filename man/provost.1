@@ -1191,7 +1191,12 @@ Percent column overlap needed to reconcile a changed schema into the same
 dataset instead of a \fB.v\fIN\fR variant (default: 60; 0\-101).
 .TP
 .B PROVOST_QUIET
-\fB1\fR suppresses progress and ok messages (same as \fB--silent\fR).
+\fB1\fR suppresses progress and ok messages, and the headings \fBlog\fR,
+\fBls\fR and \fBinstances\fR print on stderr (same as \fB--silent\fR).
+Warnings and errors still show.
+.TP
+.B NO_COLOR
+Any value but empty: no colour, even on a terminal.
 .TP
 .B PROVOST_REDACT
 \fB0\fR stores each input as it comes, secrets and all (same as

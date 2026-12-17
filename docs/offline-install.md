@@ -31,6 +31,9 @@ tools provost runs, which the host must already have:
 | python3, 3.8 or newer | yes | the pip launcher, `--model`, `--llm` |
 | coreutils, sed, grep, findutils | yes | the engines' text handling |
 | util-linux `script`, less | no | capture under a pseudo-terminal; the pager |
+| `column` (util-linux or bsdextrautils) | no | lines up tables on a terminal; without it they stay tab-separated |
+| ssh-keygen (OpenSSH) or gpg | no | `PROVOST_SIGN=ssh` or `gpg`: signing and verifying archives and commits |
+| openssl | no | SHA-256 when neither `sha256sum` nor `shasum` is installed |
 
 `provost[lm]` (the tiny language model for `--model`, 85 MB, needs numpy) is
 **not** in the bundle. Without it `--model` uses the decision trees in the

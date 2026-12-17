@@ -72,6 +72,10 @@ SYSTEM_TOOLS = [
     ("findutils", "required", "find and xargs"),
     ("util-linux", "optional", "script(1): capture a command under a pseudo-terminal"),
     ("less", "optional", "the pager for provost show on a terminal"),
+    ("column", "optional", "lines up table columns on a terminal (util-linux or bsdextrautils); without it they are tab-separated"),
+    ("ssh-keygen", "optional", "PROVOST_SIGN=ssh: signs and verifies archives and signed commits"),
+    ("gpg", "optional", "PROVOST_SIGN=gpg: signs and verifies archives and signed commits"),
+    ("openssl", "optional", "SHA-256 when neither sha256sum nor shasum is installed"),
 ]
 REQUIRED_TOOLS = [name for name, need, _ in SYSTEM_TOOLS if need == "required"]
 

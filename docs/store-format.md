@@ -511,9 +511,12 @@ store that never disposed of anything has no such file. Header and columns:
 | `raw_sha256` | For a truncated capture, the sha256 of its kept input, which is **left in place** in the artifact directory (it is outside git, and the same bytes may serve another capture); else empty. |
 
 A disposal removes a capture from the working store, as `rm --capture` does:
-git's history (the commit before the disposal) still holds it, and
-`provost source ID` still finds it there. Destroying it from the history as
-well would mean rewriting it; provost does not do that.
+git's history (the commit before the disposal) still holds it. Its
+`capture-ID` tag goes with it, so `provost source ID` and `provost restore
+ID` no longer find it ("no such capture"); git does, from the disposal
+commit's parent (`git -C STORE show HEAD~1:captures/ID/output.txt` right
+after it, or `git log --all -- captures/ID` later). Destroying it from the
+history as well would mean rewriting it; provost does not do that.
 
 `store check` checks the header and each line's form, that no capture is
 recorded twice, that no capture recorded is still in `captures/`, that every

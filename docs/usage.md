@@ -116,7 +116,7 @@ Capture flags (for `run` and inject):
 | `--sync` / `--wait` | capture in the foreground and print the resulting dataset and `#N` range |
 | `--async` | capture in a detached background process |
 | `-q` / `--silent` | no output on success |
-| `--min-confidence N` | commit threshold, 0–100 (default 50) |
+| `--min-confidence N` | commit threshold, 0–101 (default 50; 101 holds every capture) |
 | `--plugin-dir DIR` | add an extra strategy directory to detection |
 | `--multi` | file **every** dataset the input holds instead of one winner |
 | `--no-auto-multi` | hold a parse the quality gate rejects without first trying to segment it (`--auto-multi`, the default, tries) |
@@ -551,7 +551,7 @@ it but the pseudonyms and its id leaves. In the copy:
 |---|---|---|
 | `PROVOST_HOME` | global store dir | `~/.provost` |
 | `PROVOST_WORKSPACE` | explicit store override (wins over `PROVOST_HOME`) | — |
-| `PROVOST_MIN_CONFIDENCE` | commit threshold 0–100 | `50` |
+| `PROVOST_MIN_CONFIDENCE` | commit threshold 0–101 | `50` |
 | `PROVOST_PLUGIN_DIR` | extra strategy dir for detection | — |
 | `PROVOST_ASYNC` | `1` always background, `0` always foreground, unset = background only at a terminal | unset |
 | `PROVOST_MULTI` | file every dataset an input holds (same as `--multi`) | `0` |
@@ -572,7 +572,8 @@ it but the pseudonyms and its id leaves. In the copy:
 | `PROVOST_INTERRUPT_GRACE` | seconds an interrupted command has to finish before what it printed is filed (see [Interrupted runs](#interrupted-runs)); `0` = none | `2` |
 | `PROVOST_LOCK_MAX_AGE` | seconds after which a lock is presumed stale | `3600` |
 | `PROVOST_RECONCILE_OVERLAP` | % column overlap needed to merge a changed schema into a dataset instead of splitting `NAME.v2` | `60` |
-| `PROVOST_QUIET` | `1` suppresses progress/ok messages (same as `--silent`) | `0` |
+| `PROVOST_QUIET` | `1` suppresses progress/ok messages, and the headings `log`, `ls` and `instances` print on stderr (same as `--silent`); warnings and errors still show | `0` |
+| `NO_COLOR` | any value but empty: no colour, even on a terminal ([no-color.org](https://no-color.org)) | unset |
 | `PROVOST_REDACT` | `0` = store inputs as they come, secrets and all (same as `--no-redact`) | `1` |
 
 Numeric settings must be whole numbers; anything else is rejected at startup.
