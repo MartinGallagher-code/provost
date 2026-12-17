@@ -48,7 +48,8 @@ wrote is read, as it is, by every later release.
   `archive --purge --yes`; `annotate`; `restore`, `prev`, `next`; `control`)
   first brings an older store up to the current
   format, in a commit of its own (`provost: store maintenance (... store
-  format 4)`), and then does its work. The migration is in the store's git
+  format 4 (was N))`, naming the steps that ran and, in its body, the
+  datasets each one rewrote), and then does its work. The migration is in the store's git
   history like any other change, so the store as it was is still there.
 - **A command that only reads never changes a store on disk.** `ls`, `show`,
   `source`, `log`, `search`, `files`, `diff`, `stats`, `triage`, `verify`,
@@ -333,7 +334,14 @@ Each capture is a directory `captures/cNNNN/`: `c` and at least four digits
 A capture `rm`, `prune` or `archive --purge` removes loses its directory
 (and its tags); its number is not used again, and git's history still holds
 it. `rm` of a dataset that a capture also filed into another
-dataset keeps the capture and rewrites the `dataset` line of its meta.tsv.
+dataset keeps the capture, and so does `rm --no-purge` of any dataset; either
+way every meta.tsv key that names the removed dataset is rewritten without it
+(`dataset`, `strategy`, `confidence`, `coverage`, `consistency`,
+`datasets`, `dataset_rows`, `dataset_coverage`, `dataset_consistency`), and
+`removed_datasets` lists it. A capture `--no-purge` kept after every dataset
+it fed was removed has an empty `dataset`, and `provost log` shows it as
+`(removed)`. (Before 2.29.0, `dataset_coverage` and `dataset_consistency`
+kept the removed name, and `--no-purge` rewrote nothing.)
 
 ## meta.tsv
 
@@ -365,6 +373,7 @@ Present when they apply:
 | `held` | Why the capture was held back into `unsorted` (2.29.0 on): `no-match`, `low-confidence (C<T)`, the quality gate's reason (`low-coverage (...)`, `low-consistency (...)`), or a strict manifest's refusal, then, after `; `, what else was tried and why it did not help (segmenting, the layout model, a template). One line. Absent on a capture that was filed. |
 | `coverage`, `consistency` | The quality gate's measures, per cent. |
 | `datasets`, `dataset_rows`, `dataset_coverage`, `dataset_consistency` | With more than one dataset: how many, and per dataset `NAME:#A..B` (or `NAME:none`), its coverage and its consistency. |
+| `removed_datasets` | After `rm` of a dataset the capture fed (and that it kept): the removed names, comma-joined. |
 | `auto_multi`, `auto_multi_model_parts` | The input was segmented into parts (`segmented (KIND): REASON`), or segmenting was tried and declined (`declined: ...`). |
 | `layout_model` | `filed: ...` or `declined: ...`: whether the layout model filed it. |
 | `labeller` | When the layout model ran: `lm` (the tiny LM labelled), `trees`, or `trees (fallback: WHY)` when an LM was asked for and did not load (2.27.0 on). |

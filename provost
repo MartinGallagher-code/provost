@@ -91,6 +91,13 @@ PROVOST_WORKSPACE_EXPLICIT="${PROVOST_WORKSPACE:+1}"
 if [[ -n "$PROVOST_WORKSPACE_EXPLICIT" ]]; then
     PROVOST_WORKSPACE="$(_abspath "$PROVOST_WORKSPACE")"
     PROVOST_STORE_KIND="explicit override"
+    # A controlled directory's store, named by PROVOST_WORKSPACE (DIR/.provost
+    # with CONTROLLED in it): captured into as one run in DIR is, run files
+    # and all (PV-062). Only that layout: a copy of a store elsewhere that
+    # holds a CONTROLLED file does not make its parent directory controlled.
+    if [[ "${PROVOST_WORKSPACE##*/}" == .provost && -f "$PROVOST_WORKSPACE/CONTROLLED" ]]; then
+        PROVOST_STORE_KIND="controlled: ${PROVOST_WORKSPACE%/*} (named by PROVOST_WORKSPACE)"
+    fi
 else
     _ctl="$(_find_controlling_dir "$PWD" 2>/dev/null || true)"
     if [[ -n "$_ctl" ]]; then
@@ -121,6 +128,9 @@ PROVOST_CONTEXT_COLUMNS="${PROVOST_CONTEXT_COLUMNS:-0}" # 1 = '#% key=value' con
 PROVOST_UNITS="${PROVOST_UNITS:-off}"                # base = add a NAME[UNIT] column in base units beside each column with a readable unit (--units)
 PROVOST_MANIFEST_PROFILE="${PROVOST_MANIFEST_PROFILE:-}" # run-manifest profile: NAME or path ('' = the store's manifest-profile.tsv, else default)
 PROVOST_MANIFEST_STRICT="${PROVOST_MANIFEST_STRICT:-0}" # 1 = refuse to file a capture whose manifest lacks a required key (--strict-manifest)
+# what the environment asked for: --no-strict-manifest under
+# PROVOST_MANIFEST_STRICT=1 still checks the manifest, as a warning (PV-060)
+_MANIFEST_STRICT_ENV="$PROVOST_MANIFEST_STRICT"
 PROVOST_ENV="${PROVOST_ENV:-0}"                      # 1 = record where a capture was taken in its prologue (--env); modules = and the kernel modules (--env=modules)
 # The variables --env records (glob patterns, space- or comma-separated); set
 # but empty records none. Set means set: an empty value is not the default.
@@ -1294,27 +1304,59 @@ _migrate_store () {
     [[ "$first" == "$_GITIGNORE_MARK" && -f "$(_capid_file)" && "$(_store_format)" -ge $_STORE_FORMAT ]] && return 0
     _git symbolic-ref -q HEAD >/dev/null 2>&1 || return 0      # restored/detached: later
     _lock
+    # The commit names the steps that ran, the dataset rewrites first among
+    # them, and the datasets each rewrote (PV-061).
+    local -a steps=() dsteps=(); local body="" fmt0 h0 h1 ch
     { IFS= read -r first < "$ws/.gitignore"; } 2>/dev/null || first=""
     if [[ "$first" != "$_GITIGNORE_MARK" ]]; then
         _write_gitignore
         _git rm -r -q --cached --ignore-unmatch -- .lock instances.tsv \
             .async-failures.log .async-failures.seen >/dev/null 2>&1 || true
+        steps+=(".gitignore, untrack runtime files")
     fi
     if [[ ! -f "$(_capid_file)" ]]; then
         echo "$(( $(_scan_max_capture_num) + 1 ))" > "$(_capid_file)"
+        steps+=("capture counter")
     fi
+    fmt0="$(_store_format)"
+    # _migrate_step WHAT FN... -- run a dataset migration; when it changed a
+    # dataset, name it in the subject and its datasets in the body.
+    _migrate_step () {
+        local what="$1"; shift
+        h0="$(_migrate_sums)"
+        "$@" || return 1
+        h1="$(_migrate_sums)"
+        [[ "$h0" != "$h1" ]] || return 0
+        ch="$(LC_ALL=C comm -13 <(printf '%s\n' "$h0") <(printf '%s\n' "$h1") | cut -f2 | paste -sd , - | sed 's/,/, /g')"
+        dsteps+=("$what")
+        body="$body$what: $ch"$'\n'
+    }
     if (( $(_store_format) < 2 )); then
-        _migrate_drop_total_entries
+        _migrate_step "dropped total_entries from the datasets" _migrate_drop_total_entries
     fi
     if (( $(_store_format) < 3 )); then
-        _migrate_add_capture || die "could not add the capture column to the datasets (store format 3)."
+        _migrate_step "added the capture column to the datasets" _migrate_add_capture \
+            || die "could not add the capture column to the datasets (store format 3)."
     fi
     if (( $(_store_format) < 4 )); then
-        _migrate_fix_capture_column
+        _migrate_step "moved the capture column back to where a reconcile put a data column" _migrate_fix_capture_column
     fi
-    (( $(_store_format) >= _STORE_FORMAT )) || echo "$_STORE_FORMAT" > "$(_store_format_file)"
-    _commit "provost: store maintenance (.gitignore, untrack runtime files, capture counter, store format $_STORE_FORMAT)"
+    if (( $(_store_format) < _STORE_FORMAT )); then
+        echo "$_STORE_FORMAT" > "$(_store_format_file)"
+        steps+=("store format $_STORE_FORMAT (was $fmt0)")
+    fi
+    local subj; subj="$(printf '%s; ' ${dsteps[@]+"${dsteps[@]}"} ${steps[@]+"${steps[@]}"})"; subj="${subj%; }"
+    _commit "provost: store maintenance (${subj:-nothing to change})${body:+$'\n\n'"Datasets rewritten:"$'\n'"${body%$'\n'}"}"
     _unlock
+}
+# _migrate_sums -- "sum<TAB>NAME.tsv" for each dataset, to tell which ones a
+# migration step rewrote.
+_migrate_sums () {
+    local f
+    for f in "$(_ds_dir)"/*.tsv; do
+        [[ -f "$f" ]] || continue
+        printf '%s\t%s\n' "$(cksum < "$f" | tr -d ' \t')" "${f##*/}"
+    done | LC_ALL=C sort
 }
 
 # The workspace is a git repo: every capture is one commit (tagged capture-NNNN),
@@ -1595,7 +1637,9 @@ _manifest_profile () {
         NF < 3 || $1 !~ /^[A-Za-z_][A-Za-z0-9_.-]*$/ || ($2 != "run" && $2 != "post") || ($3 != "yes" && $3 != "no") { print FNR; exit }
         END { if (!n) print "0" }' "$p")"
     if [[ "$bad" == 0 ]]; then die "manifest profile $p names no keys."; fi
-    [[ -z "$bad" ]] || die "manifest profile $p, line $bad: want KEY<TAB>run|post<TAB>yes|no<TAB>description."
+    # (three fields are needed; the description and the env reading are
+    # optional, PV-060)
+    [[ -z "$bad" ]] || die "manifest profile $p, line $bad: want KEY<TAB>run|post<TAB>yes|no, then optionally <TAB>description and <TAB>env."
     printf '%s\n' "$p"
 }
 # _manifest_missing PROFILE PHASE [FILE...] -- the required keys the '#%'
@@ -1634,25 +1678,49 @@ _manifest_lines () {
 # _manifest_capture_setup -- vet the capture options --manifest FILE,
 # --manifest-profile and --strict-manifest before anything runs: the manifest
 # lines go to _O_MANIFEST_TEXT, and _O_MPROF_PATH is the profile to check
-# against ('' = no check was asked for).
+# against ('' = no check was asked for). PROVOST_MANIFEST_STRICT=1 asks for
+# a check even when --no-strict-manifest turns strictness off for one run:
+# the keys are then checked as a warning, not skipped (PV-060).
 _manifest_capture_setup () {
-    _O_MANIFEST_TEXT=""; _O_MPROF_PATH=""
+    _O_MANIFEST_TEXT=""; _O_MPROF_PATH=""; _CAP_HOLD=""
     if [[ -n "$_O_MANIFEST" ]]; then
         [[ -f "$_O_MANIFEST" ]] || die "no such manifest file: $_O_MANIFEST"
         _O_MANIFEST_TEXT="$(_manifest_lines "$_O_MANIFEST")" || exit 1
     fi
-    if [[ -n "$_O_MANIFEST" || -n "$_O_MPROFILE" || -n "${PROVOST_MANIFEST_PROFILE:-}" || "$PROVOST_MANIFEST_STRICT" == 1 ]]; then
+    if [[ -n "$_O_MANIFEST" || -n "$_O_MPROFILE" || -n "${PROVOST_MANIFEST_PROFILE:-}" \
+          || "$PROVOST_MANIFEST_STRICT" == 1 || "${_MANIFEST_STRICT_ENV:-0}" == 1 ]]; then
         _O_MPROF_PATH="$(_manifest_profile "$_O_MPROFILE")" || exit 1
     fi
     _env_capture_setup
     return 0
 }
-# _manifest_apply IN LABEL -- prepend the --manifest lines to the input IN,
-# then check its prologue against the profile. A missing required key is a
-# warning, or with --strict-manifest an error: return 1, and the input is
-# not to be filed.
+# _manifest_precheck LABEL -- under --strict-manifest, before 'run' starts
+# its command (PV-060): the run-time keys --manifest FILE and --env give,
+# checked against the profile. A required key missing from them refuses the
+# run, exit 1, and the command is never started: a strict check that can
+# fail before a benchmark runs fails before it.
+_manifest_precheck () {
+    local label="$1" missing f prof
+    [[ "$PROVOST_MANIFEST_STRICT" == 1 && -n "$_O_MPROF_PATH" ]] || return 0
+    _mktempd provost; f="$_MKTEMPD/pre"
+    { [[ -z "${_O_ENV_TEXT:-}" ]] || printf '%s\n' "$_O_ENV_TEXT"
+      [[ -z "$_O_MANIFEST_TEXT" ]] || printf '%s\n' "$_O_MANIFEST_TEXT"; } > "$f"
+    missing="$(_manifest_missing "$_O_MPROF_PATH" run "$f" | paste -sd , - | sed 's/,/, /g')"
+    [[ -n "$missing" ]] || return 0
+    prof="$(basename -- "$_O_MPROF_PATH" .tsv)"
+    warn "$label: the run manifest (profile $prof) lacks required key(s): $missing -- not run (--strict-manifest)."
+    info "      give them with --manifest FILE; a key the command prints in its own '#%' prologue is seen only once it has run, so pipe it into provost instead ('CMD | provost --strict-manifest')."
+    exit 1
+}
+# _manifest_apply IN LABEL [KEEP] -- prepend the --manifest lines to the
+# input IN, then check its prologue against the profile. A missing required
+# key is a warning, or with --strict-manifest an error: return 1, and the
+# input is not to be filed. With KEEP=1 (output that exists nowhere but in
+# provost's hands: a command's, or a pipe's) a strict refusal returns 0 with
+# _CAP_HOLD set instead: the output is kept, held in 'unsorted' with the
+# reason, and the caller exits 1 once it is filed (PV-060).
 _manifest_apply () {
-    local in="$1" label="$2" missing env=""
+    local in="$1" label="$2" keep="${3:-0}" missing env=""
     # --env's lines go first, then --manifest's (scrubbed like the input,
     # under --redact), then the input's own prologue; an --env key either of
     # the others sets is left out.
@@ -1673,6 +1741,11 @@ _manifest_apply () {
     [[ -n "$missing" ]] || return 0
     local prof; prof="$(basename -- "$_O_MPROF_PATH" .tsv)"
     if [[ "$PROVOST_MANIFEST_STRICT" == 1 ]]; then
+        if [[ "$keep" == 1 ]]; then
+            _CAP_HOLD="the run manifest (profile $prof) lacks required key(s): $missing (--strict-manifest)"
+            warn "$label: the run manifest (profile $prof) lacks required key(s): $missing -- not filed (--strict-manifest); the output is kept, held in 'unsorted'."
+            return 0
+        fi
         warn "$label: the run manifest (profile $prof) lacks required key(s): $missing -- not captured (--strict-manifest)."
         return 1
     fi
@@ -1845,8 +1918,12 @@ _env_unset_lines () {
 
 # Snapshot a controlled directory's contents as commit context: a manifest of
 # path/size/mtime/sha for each file (excluding the .provost instance and .git).
+# A file is hashed up to PROVOST_FILES_MAX_SIZE bytes, the run files' own
+# limit, and never below 1 MiB, the limit before 2.29.0 (PV-062); a larger
+# one is listed with its size and '(skipped)'.
 _snapshot_context () {
-    local dir="$1" ws="$2" f sz mt sha
+    local dir="$1" ws="$2" f sz mt sha hmax=1048576
+    (( PROVOST_FILES_MAX_SIZE > hmax )) && hmax="$PROVOST_FILES_MAX_SIZE"
     local mani="$ws/context/manifest.tsv"
     mkdir -p "$ws/context"
     {
@@ -1855,7 +1932,7 @@ _snapshot_context () {
             sz="$(stat -c '%s' "$f" 2>/dev/null || echo 0)"
             mt="$(stat -c '%Y' "$f" 2>/dev/null || echo 0)"
             sha="(skipped)"
-            if [[ "$sz" =~ ^[0-9]+$ ]] && (( sz <= 1048576 )) && command -v sha1sum >/dev/null 2>&1; then
+            if [[ "$sz" =~ ^[0-9]+$ ]] && (( sz <= hmax )) && command -v sha1sum >/dev/null 2>&1; then
                 sha="$(sha1sum 2>/dev/null < "$f")" || sha="(unreadable)"
                 sha="${sha%% *}"
             fi
@@ -2850,7 +2927,10 @@ _ingest_parse () {
     local llm_reason="" llm_note="" llm_how="" llm_learned="" llm_multi=0 llm_floor=gain llm_notes="" llm_notes_base=""
     local llm_audit="" llm_seen_how="" llm_seen_tpl=""
 
-    if [[ "$PROVOST_MULTI" == 1 ]]; then
+    # A capture refused before it was read (_CAP_HOLD, a strict manifest's
+    # refusal, PV-060) is not parsed: it is held whole in 'unsorted', with
+    # the reason.
+    if [[ "$PROVOST_MULTI" == 1 && -z "${_CAP_HOLD:-}" ]]; then
         # --multi splits the input into blocks, groups them, and emits each
         # surviving dataset behind a `__DATASET__ n strategy confidence
         # coverage consistency lines` line.
@@ -2895,7 +2975,9 @@ _ingest_parse () {
         # the same checks. Both are off with PROVOST_BATCH_REUSE=0, and under
         # --multi, --model and --llm, which read an input their own ways.
         local reused="" h_strat="" h_cov="" h_head="" h_from="" w_head=""
-        if [[ -n "${_BATCH_HINT:-}" && -s "$_BATCH_HINT" ]]; then
+        if [[ -n "${_CAP_HOLD:-}" ]]; then
+            :
+        elif [[ -n "${_BATCH_HINT:-}" && -s "$_BATCH_HINT" ]]; then
             { IFS= read -r h_strat; IFS= read -r h_cov; IFS= read -r h_head; } < "$_BATCH_HINT" || true
             h_from="the batch's first input of this name"
         elif [[ "${PROVOST_BATCH_REUSE:-1}" == 1 && "$PROVOST_MULTI" != 1 \
@@ -2915,20 +2997,23 @@ _ingest_parse () {
                 reused="$h_strat"
             fi
         fi
-        if [[ -z "$reused" ]]; then
+        if [[ -n "${_CAP_HOLD:-}" ]]; then
+            : > "$tmp/wide.tsv"; conf=0
+        elif [[ -z "$reused" ]]; then
             _run_engine "$engine" --max-input-size "$PROVOST_MAX_INPUT" \
                 ${eargs[@]+"${eargs[@]}"} \
                 --emit-meta -f tsv --max-strategies 1 "$body" >"$tmp/wide.tsv" 2>"$metaf" || true
             _read_engine_meta "$metaf"
         fi
-        if (( cmd_given )); then
+        if (( cmd_given )) && [[ -z "${_CAP_HOLD:-}" ]]; then
             IFS=$'\t' read -r cmd_name cmd_state cmd_top cmd_raw cmd_fit < <(awk -F'\t' \
                 '/^__COMMAND_META__/ { n = $2; s = $3; t = $4; r = $5; f = $6 } END { printf "%s\t%s\t%s\t%s\t%s\n", n, s, t, r, f }' "$metaf" 2>/dev/null) || true
         fi
 
         # Build the content to file (header + data rows), pre-#-index, for both
         # the matched and the held-back (unsorted) paths.
-        if [[ -z "$strategy" || ! -s "$tmp/wide.tsv" ]] || ! grep -q . "$tmp/wide.tsv"; then reason="no-match"
+        if [[ -n "${_CAP_HOLD:-}" ]]; then reason="$_CAP_HOLD"
+        elif [[ -z "$strategy" || ! -s "$tmp/wide.tsv" ]] || ! grep -q . "$tmp/wide.tsv"; then reason="no-match"
         elif (( conf < threshold )); then reason="low-confidence ($conf<$threshold)"
         elif ! _quality_exempt "$engine" "$strategy"; then
             if [[ -n "$cov" ]] && (( PROVOST_MIN_COVERAGE > 0 && cov < PROVOST_MIN_COVERAGE )); then
@@ -3502,6 +3587,7 @@ _CAP_PHASE=""       # capture: reading; prepare: not yet filing; filing; filed
 _CAP_SIG=""         # the first signal while reading: SIGINT, SIGTERM or SIGHUP
 _CAP_SIGRC=0        # ...and the status provost exits with for it
 _CAP_ABORT=""       # a signal that stops provost with nothing filed
+_CAP_HOLD=""        # why a capture is held whole in 'unsorted' before it is read (a strict manifest, PV-060)
 _CAP_ABORTRC=0
 _CAP_LATE=0         # 1: the command had not finished in the grace, and was sent SIGTERM
 _CAP_RC=""          # the command's exit status
@@ -4141,7 +4227,14 @@ options:
   --manifest-profile P    check the run manifest against profile P (a NAME
                           such as default or proposal, or a .tsv file)
   --strict-manifest       refuse to file a capture whose manifest lacks a
-                          required key (PROVOST_MANIFEST_STRICT=1)
+                          required key (PROVOST_MANIFEST_STRICT=1). Checked
+                          before the command starts: a run-time key that
+                          --manifest and --env do not give refuses the run
+                          (exit 1) and the command is not started; a key
+                          still missing once it has run keeps the output,
+                          held in 'unsorted' with the reason (exit 1)
+  --no-strict-manifest    a warning, not a refusal, for this run: under
+                          PROVOST_MANIFEST_STRICT=1 the keys are still checked
   --env                   record where the capture was taken in its '#%'
                           prologue: host, kernel, OS, environment modules,
                           Slurm job, user, and the variables PROVOST_ENV_VARS
@@ -4210,7 +4303,11 @@ options:
   --manifest-profile P    check the run manifest against profile P (a NAME
                           such as default or proposal, or a .tsv file)
   --strict-manifest       refuse to file a capture whose manifest lacks a
-                          required key (PROVOST_MANIFEST_STRICT=1)
+                          required key (PROVOST_MANIFEST_STRICT=1): a FILE is
+                          not filed; piped input is kept, held in 'unsorted'
+                          with the reason; either exits 1
+  --no-strict-manifest    a warning, not a refusal, for this capture: under
+                          PROVOST_MANIFEST_STRICT=1 the keys are still checked
   --env                   record where the capture was taken in its '#%'
                           prologue: host, kernel, OS, environment modules,
                           Slurm job, user, and the variables PROVOST_ENV_VARS
@@ -4291,8 +4388,24 @@ usage: provost control [<dir>]    make <dir> (default: cwd) its own capture inst
   global store (PROVOST_HOME). Control a project directory instead.
 EOF
             ;;
-        uncontrol) echo "usage: provost uncontrol [<dir>]    release a controlled directory (its data is kept)" ;;
-        instances) echo "usage: provost instances    list controlled directories" ;;
+        uncontrol) cat <<'EOF'
+usage: provost uncontrol [--forget] [<dir>]
+  Release a controlled directory (default: here): captures run in it go to
+  the global store again. Its .provost store and data are kept, and
+  'provost instances' lists it as released.
+  --forget   also drop it from 'provost instances' (a released directory, or
+             one that is gone, can be forgotten too). Its data is still kept:
+             delete <dir>/.provost yourself to remove it for good.
+EOF
+            ;;
+        instances) cat <<'EOF'
+usage: provost instances
+  List the controlled directories, and when each was controlled. ACTIVE:
+  yes; released ('provost uncontrol': its store is kept, and
+  'provost uncontrol --forget' drops it from this list); or gone (there is
+  no store there any more).
+EOF
+            ;;
         export) cat <<'EOF'
 usage: provost export [--redact POLICY] [FILE]
   Bundle the whole store -- datasets, captures, history and tags -- into one
@@ -4816,12 +4929,16 @@ cmd_inject () {
     size="$(wc -c < "$in")"; size="${size//[!0-9]/}"
     (( size <= PROVOST_MAX_INPUT )) \
         || die "input too large (max $PROVOST_MAX_INPUT bytes; raise PROVOST_MAX_INPUT)."
-    _manifest_apply "$in" "${file:-input}" || exit 1
+    # A FILE a strict manifest refuses is not filed (it is still on disk);
+    # piped input is kept, held in 'unsorted', and exits 1 (PV-060).
+    if [[ -n "$file" ]]; then _manifest_apply "$in" "$file" || exit 1
+    else _manifest_apply "$in" input 1; fi
 
     if _want_async "$_O_ASYNC"; then _CAP_PHASE=filed; _ingest_async "$in" "$_O_THRESHOLD" "inject" "" "" "$_O_NAME"
     else _ingest_guarded "$in" "$_O_THRESHOLD" "inject" "" "" "$_O_NAME"; fi
     [[ -z "$_CAP_SIG" ]] || exit "$_CAP_SIGRC"
     [[ -z "$_CAP_ABORT" ]] || exit "$_CAP_ABORTRC"
+    [[ -z "$_CAP_HOLD" ]] || exit 1
     return 0
 }
 
@@ -4834,6 +4951,7 @@ cmd_run () {
     [[ $# -gt 0 ]] || { _cmd_usage_die run; }
     _check_capture_opts
     command -v -- "$1" >/dev/null 2>&1 || { printf 'provost: command not found: %s\n' "$1" >&2; exit 127; }
+    _manifest_precheck "$1"
 
     _ensure_workspace
     _require_on_branch
@@ -4881,11 +4999,14 @@ cmd_run () {
     # looked through sudo, env, nice ... as the dataset name is
     _RUN_CMD="$(_run_name "$@")"
     [[ -n "$name" ]] || name="$_RUN_CMD"
-    _manifest_apply "$in" "$1" || exit 1
+    # The command has run: a strict refusal now keeps its output, held in
+    # 'unsorted', and exits 1 (PV-060).
+    _manifest_apply "$in" "$1" 1
     if _want_async "$_O_ASYNC"; then _CAP_PHASE=filed; _ingest_async "$in" "$_O_THRESHOLD" "run" "$cmd" "$rc" "$name"
     else _ingest_guarded "$in" "$_O_THRESHOLD" "run" "$cmd" "$rc" "$name"; fi
     [[ -z "$_CAP_SIG" ]] || exit "$_CAP_SIGRC"
     [[ -z "$_CAP_ABORT" ]] || exit "$_CAP_ABORTRC"
+    [[ -z "$_CAP_HOLD" ]] || exit 1
     return "${rc:-0}"
 }
 
@@ -5245,6 +5366,8 @@ cmd_log () {
             if (!have) return
             c = v["command"]
             if (v["interrupted"] != "") c = c (c != "" ? "  " : "") "[interrupted: " v["interrupted"] "]"
+            # every dataset it fed was removed (rm --no-purge keeps it)
+            if (v["dataset"] == "" && v["removed_datasets"] != "") v["dataset"] = "(removed)"
             printf "%-6s %-20s %-7s %-14s %-12s %s\n", v["id"], v["ts"], v["source"], v["strategy"], v["dataset"], c
             split("", v); have = 0
         }
@@ -5784,23 +5907,52 @@ cmd_control () {
     ok "controlling '$dir' — captures run here now route to $ws (context: $n file(s))."
 }
 
+# _registry_has DIR -- status 0 when the registry lists DIR.
+_registry_has () {
+    local reg; reg="$(_registry)"
+    [[ -f "$reg" ]] && D="$1" awk -F'\t' '$1 == ENVIRON["D"] { f = 1 } END { exit !f }' "$reg" 2>/dev/null
+}
+# uncontrol [--forget] [DIR] -- release DIR: its CONTROLLED marker goes, its
+# store and data stay, and the registry keeps its row, so 'provost instances'
+# lists it as released (PV-062: before 2.29.0 the row went, and the store
+# with it from every list). --forget also drops the row: of a released
+# directory, or of one that is gone.
 cmd_uncontrol () {
-    case "${1:-}" in -h|--help) _cmd_help uncontrol ;; esac
-    [[ $# -le 1 ]] || _cmd_usage_die uncontrol
-    local dir="${1:-$PWD}"
-    dir="$(cd "$dir" 2>/dev/null && pwd)" || die "no such directory: ${1:-$PWD}"
-    [[ -f "$dir/.provost/CONTROLLED" ]] || die "not a controlled directory: $dir"
-    local saved="$PROVOST_WORKSPACE"
-    PROVOST_WORKSPACE="$dir/.provost"
-    _lock
-    rm -f "$dir/.provost/CONTROLLED"
-    if _git symbolic-ref -q HEAD >/dev/null 2>&1; then
-        _commit "provost: uncontrol $dir"
+    local forget=0 a; local -a args=()
+    for a in "$@"; do
+        case "$a" in
+            -h|--help) _cmd_help uncontrol ;;
+            --forget) forget=1 ;;
+            -?*) usage_die "uncontrol: unknown option: $a (see 'provost uncontrol --help')." ;;
+            *) args+=("$a") ;;
+        esac
+    done
+    [[ ${#args[@]} -le 1 ]] || _cmd_usage_die uncontrol
+    local given="${args[0]:-$PWD}" dir
+    if ! dir="$(cd "$given" 2>/dev/null && pwd)"; then
+        (( forget )) || die "no such directory: $given"
+        dir="$(_abspath "$given")"           # a directory that is gone can still be forgotten
     fi
-    _unlock
-    PROVOST_WORKSPACE="$saved"
+    if [[ -f "$dir/.provost/CONTROLLED" ]]; then
+        local saved="$PROVOST_WORKSPACE"
+        PROVOST_WORKSPACE="$dir/.provost"
+        _lock
+        rm -f "$dir/.provost/CONTROLLED"
+        if _git symbolic-ref -q HEAD >/dev/null 2>&1; then
+            _commit "provost: uncontrol $dir"
+        fi
+        _unlock
+        PROVOST_WORKSPACE="$saved"
+        (( forget )) || { _registry_add "$dir"
+            ok "released '$dir' (its .provost data is kept, and 'provost instances' lists it as released; captures here revert to the global store)."
+            info "'provost uncontrol --forget $(printf '%q' "$dir")' drops it from that list; its data stays until you delete $dir/.provost yourself."
+            return 0; }
+    elif (( ! forget )); then
+        die "not a controlled directory: $dir$(_registry_has "$dir" && echo " (it is released already; 'provost uncontrol --forget' drops it from 'provost instances')")"
+    fi
+    _registry_has "$dir" || die "'$dir' is not in the list of controlled directories ('provost instances')."
     _registry_remove "$dir"
-    ok "released '$dir' (its .provost data is kept; captures here revert to the global store)."
+    ok "forgot '$dir': 'provost instances' no longer lists it. Its .provost data, if any, is kept: delete $dir/.provost yourself to remove it."
 }
 
 cmd_instances () {
@@ -5814,7 +5966,10 @@ cmd_instances () {
     local d t
     while IFS=$'\t' read -r d t; do
         [[ "$d" == "directory" ]] && continue
-        printf '%-40s %-20s %s\n' "$d" "$t" "$([[ -f "$d/.provost/CONTROLLED" ]] && echo yes || echo released)"
+        # yes; released (its store kept, 'uncontrol --forget' drops the row);
+        # gone (no store there any more)
+        printf '%-40s %-20s %s\n' "$d" "$t" "$(if [[ -f "$d/.provost/CONTROLLED" ]]; then echo yes
+            elif [[ -d "$d/.provost" ]]; then echo released; else echo gone; fi)"
     done < "$reg"
 }
 
@@ -6105,7 +6260,8 @@ cmd_import () {
     fi
     git -C "$dest" checkout -q main >/dev/null 2>&1 || git -C "$dest" checkout -q master >/dev/null 2>&1 || true
     local nds ncap
-    nds=$(find "$dest/datasets" -name '*.tsv' 2>/dev/null | wc -l | tr -d ' ')
+    # (the datasets, not their column types in datasets/types/, PV-061)
+    nds=$(find "$dest/datasets" -maxdepth 1 -name '*.tsv' 2>/dev/null | wc -l | tr -d ' ')
     ncap=$(find "$dest/captures" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
     ok "imported → $dest ($nds dataset(s), $ncap capture(s))."
     info "browse it with: PROVOST_WORKSPACE=$(printf '%q' "$dest") provost ls   (or show/log/source/restore)"
@@ -6769,70 +6925,74 @@ cmd_rm () {
 
     # --purge: a capture goes only when NONE of the datasets it fed survive
     # (a --multi capture's meta 'dataset' is a comma-joined list). A capture
-    # that still feeds a surviving dataset stays, with the removed names
-    # dropped from its meta.tsv.
+    # that stays -- it still feeds a surviving dataset, or --no-purge keeps
+    # it -- has the removed names dropped from every meta.tsv key that names
+    # them, and records them as removed_datasets (PV-061).
     local purged=0 updated=0 d cid cds part survivors any_removed
     local -a parts=()
-    if [[ $purge -eq 1 ]]; then
-        shopt -s nullglob
-        for d in "$(_cap_dir)"/c*/; do
-            [[ -f "$d/meta.tsv" ]] || continue
-            cds="$(awk -F'\t' '$1 == "dataset" { print substr($0, 9); exit }' "$d/meta.tsv")"
-            IFS=',' read -r -a parts <<< "$cds" || true
-            survivors=0; any_removed=0
-            for part in ${parts[@]+"${parts[@]}"}; do
-                if grep -qxF -- "$part" <<< "$rmset"; then any_removed=1
-                elif _valid_name "$part" && [[ -f "$dir/$part.tsv" ]]; then survivors=$((survivors + 1)); fi
-            done
-            [[ $any_removed -eq 1 ]] || continue
-            cid="$(awk -F'\t' '$1 == "id" { print $2; exit }' "$d/meta.tsv")"
-            if [[ $survivors -eq 0 ]]; then
-                rm -rf "$d"
-                if _valid_capid "$cid"; then
-                    _git tag -d "capture-$cid" >/dev/null 2>&1 || true
-                    _git tag -d "files-$cid" >/dev/null 2>&1 || true
-                fi
-                purged=$((purged + 1))
-            else
-                RMSET="$rmset" awk -F'\t' -v OFS='\t' '
-                    BEGIN { n = split(ENVIRON["RMSET"], r, "\n"); for (i = 1; i <= n; i++) del[r[i]] = 1 }
-                    { key[NR] = $1; val[NR] = substr($0, length($1) + 2); if ($1 == "dataset") dl = val[NR] }
-                    END {
-                        nd = split(dl, dn, ","); removed = ""; kept = 0
-                        for (i = 1; i <= nd; i++) if (dn[i] in del) { drop[i] = 1; removed = removed (removed == "" ? "" : ",") dn[i] } else kept++
-                        for (ln = 1; ln <= NR; ln++) {
-                            k = key[ln]; v = val[ln]
-                            if (k == "dataset" || k == "strategy" || k == "confidence" || k == "coverage" || k == "consistency") {
-                                m = split(v, p, ","); v = ""
-                                for (i = 1; i <= m; i++) if (!(i in drop)) v = v (v == "" ? "" : ",") p[i]
-                            } else if (k == "dataset_rows") {
-                                m = split(v, p, ","); v = ""
-                                for (i = 1; i <= m; i++) { nm = p[i]; sub(/:.*/, "", nm); if (!(nm in del)) v = v (v == "" ? "" : ",") p[i] }
-                            } else if (k == "datasets") v = kept
-                            print k, v
-                        }
-                        print "removed_datasets", removed
-                    }' "$d/meta.tsv" > "$d/.meta.tmp" \
-                    || { rm -f "$d/.meta.tmp"; die "could not update $d/meta.tsv — nothing committed."; }
-                _replace_file "$d/.meta.tmp" "$d/meta.tsv"
-                updated=$((updated + 1))
-            fi
+    shopt -s nullglob
+    for d in "$(_cap_dir)"/c*/; do
+        [[ -f "$d/meta.tsv" ]] || continue
+        cds="$(awk -F'\t' '$1 == "dataset" { print substr($0, 9); exit }' "$d/meta.tsv")"
+        IFS=',' read -r -a parts <<< "$cds" || true
+        survivors=0; any_removed=0
+        for part in ${parts[@]+"${parts[@]}"}; do
+            if grep -qxF -- "$part" <<< "$rmset"; then any_removed=1
+            elif _valid_name "$part" && [[ -f "$dir/$part.tsv" ]]; then survivors=$((survivors + 1)); fi
         done
-        shopt -u nullglob
-    fi
+        [[ $any_removed -eq 1 ]] || continue
+        cid="$(awk -F'\t' '$1 == "id" { print $2; exit }' "$d/meta.tsv")"
+        if [[ $survivors -eq 0 && $purge -eq 1 ]]; then
+            rm -rf "$d"
+            if _valid_capid "$cid"; then
+                _git tag -d "capture-$cid" >/dev/null 2>&1 || true
+                _git tag -d "files-$cid" >/dev/null 2>&1 || true
+            fi
+            purged=$((purged + 1))
+        else
+            RMSET="$rmset" awk -F'\t' -v OFS='\t' '
+                BEGIN { n = split(ENVIRON["RMSET"], r, "\n"); for (i = 1; i <= n; i++) del[r[i]] = 1 }
+                { key[NR] = $1; val[NR] = substr($0, length($1) + 2); if ($1 == "dataset") dl = val[NR] }
+                END {
+                    nd = split(dl, dn, ","); removed = ""; kept = 0
+                    for (i = 1; i <= nd; i++) if (dn[i] in del) { drop[i] = 1; removed = removed (removed == "" ? "" : ",") dn[i] } else kept++
+                    for (ln = 1; ln <= NR; ln++) {
+                        k = key[ln]; v = val[ln]
+                        if (k == "dataset" || k == "strategy" || k == "confidence" || k == "coverage" || k == "consistency") {
+                            m = split(v, p, ","); v = ""
+                            for (i = 1; i <= m; i++) if (!(i in drop)) v = v (v == "" ? "" : ",") p[i]
+                        } else if (k == "dataset_rows" || k == "dataset_coverage" || k == "dataset_consistency") {
+                            m = split(v, p, ","); v = ""
+                            for (i = 1; i <= m; i++) { nm = p[i]; sub(/:[^:]*$/, "", nm); if (!(nm in del)) v = v (v == "" ? "" : ",") p[i] }
+                        } else if (k == "datasets") v = kept
+                        else if (k == "removed_datasets") { prev = v; continue }
+                        print k, v
+                    }
+                    print "removed_datasets", (prev == "" ? removed : prev "," removed)
+                }' "$d/meta.tsv" > "$d/.meta.tmp" \
+                || { rm -f "$d/.meta.tmp"; die "could not update $d/meta.tsv — nothing committed."; }
+            _replace_file "$d/.meta.tmp" "$d/meta.tsv"
+            updated=$((updated + 1))
+        fi
+    done
+    shopt -u nullglob
 
     local msg="rm: deleted ${#names[@]} dataset(s) [${names[*]}], pruned $total row(s)"
     [[ $purge -eq 1 ]] && msg="$msg, purged $purged capture(s)"
-    (( updated > 0 )) && msg="$msg, updated $updated shared capture(s)"
+    if (( updated > 0 )); then
+        if [[ $purge -eq 1 ]]; then msg="$msg, updated $updated shared capture(s)"
+        else msg="$msg, updated $updated capture record(s)"; fi
+    fi
     _commit "$msg"
     _unlock
 
     local extra=""
-    (( updated > 0 )) && extra=" $updated capture(s) kept because they also feed a surviving dataset."
     if [[ $purge -eq 1 ]]; then
+        (( updated > 0 )) && extra=" $updated capture(s) kept because they also feed a surviving dataset."
         ok "deleted ${names[*]} (${total} row(s)); purged $purged capture(s).$extra git's history (the commit before this one) still holds what was there."
     else
-        ok "deleted ${names[*]} (${total} row(s)); source captures kept (--no-purge). 'provost source #N' still resolves surviving rows."
+        (( updated > 0 )) && extra=" $updated capture(s) now record the dataset(s) as removed."
+        ok "deleted ${names[*]} (${total} row(s)); source captures kept (--no-purge).$extra 'provost source #N' still resolves surviving rows."
     fi
 }
 
@@ -7304,7 +7464,14 @@ _dispose () {
     ok "recorded $# disposal(s) in $(_disposal_file) (who: $op; when: $when)."
     local nk; nk="$(awk -F'\t' '$9 != ""' "$d/log" | wc -l | tr -d ' ')"
     if (( nk > 0 )); then
-        info "$nk of them had an input over the size cap kept beside the store; those copies are left in place in $(_artifact_dir) (outside git; the disposal log records their raw_sha256)."
+        # where each kept copy is (PV-061): its recorded raw_artifact, else
+        # by its hash in today's artifact directory, as _kept_input finds it
+        local kd rs ra
+        kd="$(awk -F'\t' 'FILENAME == ARGV[1] { want[$1] = 1; next }
+                ($1 in want) && $7 != "" { print $7 "\t" $8 }' "$d/ids" "$d/caps" \
+              | while IFS=$'\t' read -r rs ra; do dirname -- "$(_kept_input "$rs" "$ra")"; done \
+              | LC_ALL=C sort -u | paste -sd , - | sed 's/,/, /g')"
+        info "$nk of them had an input over the size cap kept beside the store; those copies are left in place in ${kd:-$(_artifact_dir)} (outside git; the disposal log records their raw_sha256)."
     fi
 }
 
@@ -7726,7 +7893,7 @@ _archive_verify () {
     _aok "store.bundle: a complete git bundle (git bundle verify), cloned"
     _ARCHIVE_CLONE="$t/store"
     # 4. each capture against its tag
-    local c ts ds commit osha isha rsha tc gotc n=0 m=0
+    local c ts ds commit osha isha rsha tc gotc mts mds misha n=0 m=0
     local -a ids=()
     IFS= read -r f < "$d/captures.tsv" || true
     [[ "$f" == "$_ARCHIVE_CAPS_HDR" ]] || _afail "captures.tsv: its header is not ${_ARCHIVE_CAPS_HDR//$'\t'/, }"
@@ -7737,6 +7904,20 @@ _archive_verify () {
         tc="$(git -C "$t/store" rev-parse -q --verify "refs/tags/capture-$c^{commit}" 2>/dev/null)" \
             || { _afail "$c: the bundle has no tag capture-$c"; continue; }
         [[ "$tc" == "$commit" ]] || { _afail "$c: its tag names $tc, captures.tsv says $commit"; continue; }
+        # its record (PV-061): captures.tsv's ts, dataset and input hash
+        # against the meta.tsv the bundle holds for it (main's, as the
+        # archive read it; else the one at its tag)
+        if git -C "$t/store" show "HEAD:captures/$c/meta.tsv" > "$t/meta" 2>/dev/null \
+            || git -C "$t/store" show "$commit:captures/$c/meta.tsv" > "$t/meta" 2>/dev/null; then
+            mts=""; mds=""; misha=""
+            IFS=$'\037' read -r mts mds misha < <(awk -F'\t' '$1 == "ts" { t = $2 } $1 == "dataset" { d = substr($0, 9) }
+                $1 == "input_sha256" { i = $2 } END { printf "%s\037%s\037%s\n", t, d, i }' "$t/meta") || true
+            [[ "$mts" == "$ts" ]] || { _afail "$c: captures.tsv says it was taken at ${ts:-(nothing)}, its meta.tsv in the bundle ${mts:-(nothing)}"; continue; }
+            [[ "$mds" == "$ds" ]] || { _afail "$c: captures.tsv says it fed ${ds:-(nothing)}, its meta.tsv in the bundle ${mds:-(nothing)}"; continue; }
+            [[ "$misha" == "$isha" ]] || { _afail "$c: captures.tsv's input_sha256 is not the one its meta.tsv in the bundle records"; continue; }
+        else
+            _afail "$c: the bundle holds no captures/$c/meta.tsv"; continue
+        fi
         if [[ -n "$osha" ]]; then
             gotc="$(git -C "$t/store" show "$commit:captures/$c/output.txt" 2>/dev/null > "$t/out" && _sha256 "$t/out")"
             [[ "$gotc" == "$osha" ]] || { _afail "$c: its output.txt in the bundle does not hash to captures.tsv's output_sha256"; continue; }
@@ -7744,7 +7925,7 @@ _archive_verify () {
         if [[ -n "$rsha" && ! -f "$d/artifacts/$rsha" ]]; then _afail "$c: its kept input artifacts/$rsha is not in the archive"; continue; fi
         m=$((m + 1))
     done < <(tail -n +2 "$d/captures.tsv" | tr '\t' '\037')
-    (( m == n )) && _aok "captures.tsv: all $n capture(s) at their tags in the bundle, output hashes matching"
+    (( m == n )) && _aok "captures.tsv: all $n capture(s) at their tags in the bundle, output hashes matching, each one's ts, dataset and input hash as its meta.tsv records"
     # 5. provost verify on the clone, for those captures (their kept inputs
     # from the archive's own copies)
     if (( ${#ids[@]} > 0 )); then
@@ -8772,8 +8953,11 @@ COMMANDS
     provost next                   step it forward one capture
   Directories and stores
     provost control [DIR]          give DIR (default: here) its own store
-    provost uncontrol [DIR]        release it (its data is kept)
-    provost instances              list controlled directories
+    provost uncontrol [--forget] [DIR]
+                                   release it (its data is kept; --forget:
+                                   drop it from the list too)
+    provost instances              list controlled directories (yes,
+                                   released or gone)
     provost files [ID] [PATH] [--to DIR]
         A controlled directory's files as capture ID kept them: list them,
         print PATH, or write them all out into DIR.
@@ -8861,7 +9045,8 @@ CAPTURE OPTIONS (run, piped input, FILE)
     --manifest-profile P    check the run manifest against profile P
     --strict-manifest, --no-strict-manifest
                             refuse to file a capture whose manifest lacks a
-                            required key (default: file it, with a warning)
+                            required key (default: file it, with a warning;
+                            when the check happens: RUN MANIFEST below)
     --env, --env=modules, --no-env
                             record where the capture was taken in its
                             prologue (ENVIRONMENT CAPTURE below; default off)
@@ -9298,8 +9483,18 @@ RUN MANIFEST
     At capture time, --manifest FILE prepends FILE's KEY=VALUE lines (a
     value is the rest of its line, spaces included) as the prologue, and
     --manifest FILE or --manifest-profile P checks it as it is filed: a
-    missing key is a warning, or with --strict-manifest an error that files
-    nothing (exit 1). Post-run keys are never demanded at capture time:
+    missing key is a warning, or with --strict-manifest an error (exit 1).
+    When the strict check happens: 'provost run' checks the keys --manifest
+    and --env give before it starts the command, and a missing one refuses
+    the run with the command never started; a key still missing once the
+    command has run (its own '#%' prologue left it empty) keeps the output,
+    held in 'unsorted' with the reason ('provost triage' lists it). Piped
+    input is held the same way; a FILE (inject, batch) is not filed, and is
+    still on disk. A key the command prints in its own prologue is seen only
+    after it has run: pipe such a command into provost under
+    --strict-manifest. --no-strict-manifest under PROVOST_MANIFEST_STRICT=1
+    still checks the keys, as a warning. Post-run keys are never demanded
+    at capture time:
     'provost annotate ID reviewer=jo disposition=pass' adds them to the
     capture later (captures/ID/annotations.txt, its own commit).
 
@@ -9516,7 +9711,8 @@ SETTINGS (environment)
     PROVOST_MANIFEST_PROFILE  the run-manifest profile, a NAME or a .tsv file
                               (as --manifest-profile; asks for a check)
     PROVOST_MANIFEST_STRICT   1 = refuse a capture lacking a required manifest
-                              key (as --strict-manifest; asks for a check)
+                              key (as --strict-manifest; asks for a check,
+                              which --no-strict-manifest makes a warning)
     PROVOST_ENV               1 = record where each capture was taken (as
                               --env); modules = and the kernel modules
     PROVOST_ENV_VARS          the variables --env records: names or globs

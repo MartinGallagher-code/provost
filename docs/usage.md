@@ -256,8 +256,9 @@ qd web                                                      # interactive: every
 ```console
 $ provost control [<dir>]        # make <dir> its own capture instance; each run keeps its files
 $ provost files [ID] [PATH]      # those files as a capture kept them (--to DIR writes them out)
-$ provost uncontrol [<dir>]      # release a controlled directory
-$ provost instances              # list controlled directories
+$ provost uncontrol [<dir>]      # release a controlled directory (its data is kept; listed as released)
+$ provost uncontrol --forget [<dir>]  # ...and drop it from 'provost instances' (delete <dir>/.provost to remove its data)
+$ provost instances              # list controlled directories: active, released or gone
 $ provost export [<file>]        # bundle the store into a portable file
 $ provost export --redact POLICY [<file>]  # ...a copy with host names and addresses pseudonymised
 $ provost import <file> [<dest>] # reconstitute a bundle elsewhere
@@ -271,7 +272,11 @@ unset — so you can capture from any directory. `provost control <dir>` makes
 subdirectory) route there, and each commit snapshots the directory's contents
 as context. Resolution order: `PROVOST_WORKSPACE` override, else the nearest
 controlled directory walking up from the current directory, else the global
-store.
+store. A `PROVOST_WORKSPACE` that names a controlled directory's store
+(`<dir>/.provost`) is captured into as a run in `<dir>` is, its files kept.
+The context manifest (`context/manifest.tsv`) hashes each file up to
+`PROVOST_FILES_MAX_SIZE` bytes (never below 1 MiB); a larger one is listed
+with its size.
 
 A controlled directory's files are committed as they are: the secret scrub
 applies to captured output, not to them. Anything under a `.ssh` or `.gnupg`
@@ -881,7 +886,17 @@ $ provost check-manifest --post --strict c0001          # exit 1 if any is incom
   value the rest of the line; prepended as the prologue and checked.
 - `--manifest-profile P` checks the input's own prologue as it is filed.
 - A missing required key is a warning; `--strict-manifest`
-  (`PROVOST_MANIFEST_STRICT=1`) files nothing and exits 1.
+  (`PROVOST_MANIFEST_STRICT=1`) refuses the capture and exits 1. When:
+  `provost run` checks the keys `--manifest` and `--env` give *before* it
+  starts the command, and a missing one refuses the run with the command
+  never started. A key still missing once the command has run (its own `#%`
+  prologue left it empty) keeps the output, held in `unsorted` with the
+  reason (`provost triage` lists it). Piped input is held the same way; a
+  FILE (`provost FILE`, `batch`) is not filed, and is still on disk. A key
+  the command prints in its own prologue is seen only after it has run:
+  pipe such a command into provost under `--strict-manifest`.
+- `--no-strict-manifest` under `PROVOST_MANIFEST_STRICT=1` still checks the
+  keys, as a warning.
 - `post` keys are never demanded at capture time. `provost annotate` keeps
   them beside the capture (`captures/ID/annotations.txt`, its own commit).
 - The profile: `--profile`/`--manifest-profile`, else

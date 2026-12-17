@@ -2932,7 +2932,47 @@ check "batch --strict-manifest skips the input missing a key" "noreq.txt: the ru
 check "...files the rest" "1 input(s)" "$out"
 check "...and exits 1" "rc=1" "$out"
 check "PROVOST_MANIFEST_STRICT must be 0 or 1 (exit 2)" "2" "$(PROVOST_MANIFEST_STRICT=x PROVOST_WORKSPACE="$MWS" rc_of "$PROVOST" ls)"
+# PV-060: when the strict check happens, and what a refusal keeps
+nlog () { mp log | grep -c '^c[0-9]'; }
+n0="$(nlog)"
+out="$(mp run --strict-manifest --name sr sh -c 'touch "$1/ran"; printf "a,b\n1,2\n"' sh "$MD"; echo "rc=$?")"
+check "run --strict-manifest checks the keys before the command starts" "lacks required key(s): req, test, test.version, build.commit, sut -- not run (--strict-manifest)" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...the command was never started" "no" "$([[ -e "$MD/ran" ]] && echo yes || echo no)"
+check "...and nothing is filed" "$n0" "$(nlog)"
+check "...it says how to give the keys" "give them with --manifest FILE" "$out"
+out="$(mp run --strict-manifest --manifest "$MD/m.txt" --name sr sh -c 'touch "$1/ran"; printf "a,b\n1,2\n"' sh "$MD"; echo "rc=$?")"
+check "run --strict-manifest with every key in --manifest runs the command" "yes" "$([[ -e "$MD/ran" ]] && echo yes || echo no)"
+check "...and files it (exit 0)" "rc=0" "$out"
+check_not "...without a warning" "lacks required" "$out"
+n0="$(nlog)"
+out="$(mp run --strict-manifest --manifest "$MD/m.txt" --name sr2 printf '#%% req=\na,b\n1,2\n'; echo "rc=$?")"
+check "a key the command's own prologue leaves empty is refused after the run" "lacks required key(s): req -- not filed (--strict-manifest); the output is kept, held in 'unsorted'" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...the output is kept: one capture more" "$((n0 + 1))" "$(nlog)"
+check "...held in unsorted" "queued in 'unsorted'" "$out"
+hid="$(mp log | tail -n 1 | awk '{print $1}')"
+check "...meta.tsv records why" "held	the run manifest (profile default) lacks required key(s): req (--strict-manifest)" "$(cat "$MWS/captures/$hid/meta.tsv")"
+check "...not parsed: strategy none" "strategy	none" "$(cat "$MWS/captures/$hid/meta.tsv")"
+check "...and provost source gives the output back" "1,2" "$(mp source "$hid")"
+check "triage lists it, with the reason" "lacks required key(s): req (--strict-manifest)" "$(mp triage)"
+out="$(cat "$MD/noreq.txt" | mp --strict-manifest --name piped; echo "rc=$?")"
+check "piped input a strict manifest refuses is kept, held in unsorted" "the output is kept, held in 'unsorted'" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...in its own capture" "$((n0 + 2))" "$(nlog)"
+out="$(PROVOST_MANIFEST_STRICT=1 mp --no-strict-manifest --name ns "$MD/noreq.txt"; echo "rc=$?")"
+check "--no-strict-manifest under PROVOST_MANIFEST_STRICT=1 still checks, as a warning" "lacks required key(s): req -- filed anyway" "$out"
+check "...and files it (exit 0)" "rc=0" "$out"
+out="$(PROVOST_MANIFEST_STRICT=1 mp --name ns2 "$MD/noreq.txt"; echo "rc=$?")"
+check "PROVOST_MANIFEST_STRICT=1 alone still refuses a FILE" "not captured (--strict-manifest)" "$out"
+printf 'req\trun\tyes\n' > "$MD/three.tsv"
+printf 'req\trun\tyes\tthe requirement\n' > "$MD/four.tsv"
+check "a profile line of three fields (no description) is read" "c0001 complete" "$(mp check-manifest --profile "$MD/three.tsv" c0001 | sq)"
+check "...and one of four" "c0001 complete" "$(mp check-manifest --profile "$MD/four.tsv" c0001 | sq)"
+printf 'req\trun\n' > "$MD/two.tsv"
+check "a two-field line is refused, and the message says what is optional" "want KEY<TAB>run|post<TAB>yes|no, then optionally <TAB>description and <TAB>env" "$(mp check-manifest --profile "$MD/two.tsv")"
 check "check-manifest --help" "usage: provost check-manifest" "$(mp check-manifest --help)"
+check "run --help says when the strict check happens" "Checked" "$(mp run --help)"
 fi
 
 if _part redact; then
@@ -3714,7 +3754,7 @@ if [[ -f "$MWS/captures/c0001/meta.tsv" ]]; then
 fi
 # disposal is all or nothing: a move that fails puts the store back, with no disposal log
 LF="$(mktemp -d)"
-printf '#!/usr/bin/env bash\ncase "$1" in */.rm.*/prov) exit 7 ;; esac\nexec %q "$@"\n' "$(command -v mv)" > "$LF/mv"; chmod +x "$LF/mv"
+printf '#!/usr/bin/env bash\nfor a; do case "$a" in */.rm.*/prov) exit 7 ;; esac; done\nexec %q "$@"\n' "$(command -v mv)" > "$LF/mv"; chmod +x "$LF/mv"
 FWS="$(mktemp -d)/.f"
 lpf () { PROVOST_WORKSPACE="$FWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
 PATH="$LT/fd:$PATH" FAKE_TS=2020-01-01T00:00:00Z lpf run --name t printf 'a b\n1 2\n' >/dev/null
@@ -4391,6 +4431,124 @@ check "...with the reason" "c0002	just words\n	low-confidence (50<101)" "$(hd sh
 check "--silent still shows a held capture" "queued in 'unsorted'" "$(printf 'x\n' | hd --silent --sync --min-confidence 101 2>&1)"
 check "...so does PROVOST_QUIET=1" "queued in 'unsorted'" "$(printf 'y\n' | PROVOST_QUIET=1 hd --sync --min-confidence 101 2>&1)"
 check "a held capture still exits 0" "0" "$(printf 'z\n' | PROVOST_WORKSPACE="$HDWS" rc_of "$PROVOST" --sync --min-confidence 101)"
+fi
+
+if _part bookkeeping; then
+echo "== the store's own records (PV-061): import counts, rm's meta, archive verify, disposal, migration =="
+BK="$(mktemp -d)"; BWS="$BK/.bk"
+bp () { PROVOST_WORKSPACE="$BWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+bsha () { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | awk '{ print $1 }'; }
+bval () { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2) }' "$1"; }
+printf 'a,b\n1,2\n' | bp --name t >/dev/null                                    # c0001 t
+bp export "$BK/s.bundle" >/dev/null
+check "import counts the datasets, not their column types" "(1 dataset(s), 1 capture(s))" \
+    "$(PROVOST_WORKSPACE="" "$PROVOST" import "$BK/s.bundle" "$BK/imp" 2>&1)"
+# rm of one dataset of a --multi capture: every meta.tsv key that names it
+printf 'Linux 5.15.0-91-generic (host01) \t07/07/2026 \t_x86_64_\t(8 CPU)\n\navg-cpu:  %%user   %%nice %%system %%iowait  %%steal   %%idle\n           4.21    0.00    1.83    0.42    0.00   93.54\n\nDevice            r/s     w/s     rkB/s     wkB/s   rrqm/s   wrqm/s   %%rrqm   %%wrqm  r_await  w_await\nsda             12.34    8.91   1024.50    512.30     0.42     1.83    3.29   17.03     0.84     1.20\nsdb              3.21    2.10    256.40    128.20     0.10     0.45    3.02   17.65     0.62     0.95\n' > "$BK/multi.txt"
+bp --multi --name io "$BK/multi.txt" >/dev/null                                 # c0002 io.*
+m2="$BWS/captures/c0002/meta.tsv"
+ds2="$(bval "$m2" dataset)"; first2="${ds2%%,*}"
+check "a --multi capture records each dataset's coverage" "$first2:" "$(bval "$m2" dataset_coverage)"
+bp rm -f "$first2" >/dev/null
+check "rm keeps the capture that still feeds another dataset" "yes" "$([[ -f "$m2" ]] && echo yes)"
+check_not "...drops the dataset from dataset_coverage" "$first2:" "$(bval "$m2" dataset_coverage)"
+check_not "...and from dataset_consistency" "$first2:" "$(bval "$m2" dataset_consistency)"
+check_not "...and from dataset_rows" "$first2:" "$(bval "$m2" dataset_rows)"
+check_not "...and from dataset" ",$first2," ",$(bval "$m2" dataset),"
+check "...and records it as removed" "$first2" "$(bval "$m2" removed_datasets)"
+check "...the counts still agree: one coverage per dataset" \
+    "$(bval "$m2" dataset | tr ',' '\n' | grep -c .)" "$(bval "$m2" dataset_coverage | tr ',' '\n' | grep -c .)"
+bp --multi --name io2 "$BK/multi.txt" >/dev/null                                # c0003 io2.*
+m3="$BWS/captures/c0003/meta.tsv"
+ds3="$(bval "$m3" dataset)"; first3="${ds3%%,*}"
+out="$(bp rm -f --no-purge "$first3")"
+check "rm --no-purge rewrites the capture's record too" "removed_datasets	$first3" "$(cat "$m3")"
+check_not "...dataset_coverage no longer names it" "$first3:" "$(bval "$m3" dataset_coverage)"
+check_not "...nor dataset" ",$first3," ",$(bval "$m3" dataset),"
+check "...and says so" "now record the dataset(s) as removed" "$out"
+IFS=',' read -r -a rest3 <<< "$(bval "$m3" dataset)"
+bp rm -f --no-purge "${rest3[@]}" >/dev/null
+check "rm --no-purge of every dataset it fed keeps the capture" "yes" "$([[ -f "$m3" ]] && echo yes)"
+check "...with an empty dataset" "<>" "<$(bval "$m3" dataset)>"
+check "...every removed name recorded" "$(printf '%s\n' "$ds3" | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)" \
+    "$(bval "$m3" removed_datasets | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
+check "...and log shows it as removed" "(removed)" "$(bp log | grep '^c0003')"
+check "provost source still gives its input back" "sdb" "$(bp source c0003)"
+# archive verify checks each capture's record against the bundle
+bp archive --to "$BK/ar" --before 2100-01-01 --dataset t >/dev/null
+vout="$(bp archive verify "$BK/ar")"
+check "archive verify checks each capture's ts, dataset and input hash" "each one's ts, dataset and input hash as its meta.tsv records" "$vout"
+# bedit DIR FIELD VALUE -- set captures.tsv's FIELD on its first capture, and
+# its sum, so only the record itself is wrong
+bedit () { rm -rf "$BK/$1"; cp -R "$BK/ar" "$BK/$1"; chmod -R u+w "$BK/$1"
+    awk -F'\t' -v OFS='\t' -v f="$2" -v v="$3" 'NR == 2 { $f = v } { print }' "$BK/$1/captures.tsv" > "$BK/x" && mv "$BK/x" "$BK/$1/captures.tsv"
+    h="$(bsha < "$BK/$1/captures.tsv")"
+    awk -v h="$h" 'substr($0, 67) == "captures.tsv" { $0 = h "  captures.tsv" } { print }' "$BK/$1/SHA256SUMS" > "$BK/x" && mv "$BK/x" "$BK/$1/SHA256SUMS"; }
+bedit ar-ts 2 1999-01-01T00:00:00Z
+out="$(bp archive verify "$BK/ar-ts"; echo "rc=$?")"
+check "archive verify finds an edited ts in captures.tsv" "c0001: captures.tsv says it was taken at 1999-01-01T00:00:00Z" "$out"
+check "...with the sums still matching" "SHA256SUMS: all" "$out"
+check "...exit 1" "rc=1" "$out"
+bedit ar-ds 3 nope
+check "archive verify finds an edited dataset" "c0001: captures.tsv says it fed nope, its meta.tsv in the bundle t" "$(bp archive verify "$BK/ar-ds")"
+bedit ar-in 6 "$(printf '0%.0s' $(seq 64))"
+check "archive verify finds an edited input_sha256" "c0001: captures.tsv's input_sha256 is not the one its meta.tsv in the bundle records" "$(bp archive verify "$BK/ar-in")"
+# a disposal names the directory the kept copy is in, not today's
+printf 'a b\n1 2\n3 4\n5 6\n7 8\n' > "$BK/big.txt"
+PROVOST_ARTIFACT_DIR="$BK/art" PROVOST_MAX_INPUT=12 bp --name big "$BK/big.txt" >/dev/null
+check "...(the capture kept its input in PROVOST_ARTIFACT_DIR)" "$BK/art/" "$(bval "$BWS/captures/c0004/meta.tsv" raw_artifact)"
+printf 'dataset=big keep-days=1\n' > "$BK/pol"
+out="$(bp prune --policy "$BK/pol" --as-of 2100-01-01 --yes)"
+check "a disposal names the directory the kept copy is in" "left in place in $BK/art (outside git" "$out"
+check_not "...not today's artifact directory" "$BWS.artifacts" "$out"
+# the migration commit names the steps that ran, and the datasets rewritten
+MG="$(mktemp -d)/.mig"
+printf 'a,b\n1,2\n' | PROVOST_WORKSPACE="$MG" PROVOST_ASYNC=0 "$PROVOST" --name t >/dev/null 2>&1
+awk -F'\t' -v OFS='\t' 'NR == 1 { print $0, "total_entries"; next } { print $0, 1 }' "$MG/datasets/t.tsv" > "$MG/x" && mv "$MG/x" "$MG/datasets/t.tsv"
+rm -f "$MG/.store_format"
+tgit "$MG" add -A >/dev/null 2>&1; tgit "$MG" commit -qm "simulate a format-1 store" >/dev/null 2>&1
+printf 'a,b\n3,4\n' | PROVOST_WORKSPACE="$MG" PROVOST_ASYNC=0 "$PROVOST" --name u >/dev/null 2>&1
+msub="$(tgit "$MG" log --format=%s | grep 'store maintenance')"
+check "the migration's subject names the dataset rewrite that ran" "dropped total_entries from the datasets" "$msub"
+check "...and the format it moved from" "store format 4 (was 1)" "$msub"
+check_not "...and not the steps that did not run" "capture counter" "$msub"
+check "its body names the datasets rewritten" "dropped total_entries from the datasets: t.tsv" \
+    "$(tgit "$MG" log --format=%B | sed -n '/store maintenance/,/^capture /p')"
+fi
+
+if _part controlled-records; then
+echo "== controlled directories (PV-062): released, named stores, the context hash limit =="
+CR="$(mktemp -d)"; CRH="$CR/home"; mkdir -p "$CR/proj" "$CRH"
+crp () { HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+( cd "$CR/proj" && echo one > f.txt && crp control >/dev/null )
+check "a controlled directory is listed" "yes" "$(crp instances | grep "$CR/proj")"
+out="$(crp uncontrol "$CR/proj")"
+check "uncontrol says the directory stays in the list" "'provost instances' lists it as released" "$out"
+check "after uncontrol, instances lists the directory as released" "released" "$(crp instances | grep "$CR/proj")"
+check "...its data is kept" "yes" "$([[ -d "$CR/proj/.provost/.git" ]] && echo yes)"
+out="$(crp uncontrol --forget "$CR/proj")"
+check "uncontrol --forget drops it from the list" "forgot" "$out"
+check_not "...instances no longer lists it" "$CR/proj" "$(crp instances)"
+check "...and keeps its data" "yes" "$([[ -d "$CR/proj/.provost/.git" ]] && echo yes)"
+check "uncontrol --forget of a directory never listed is an error" "1" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" uncontrol --forget "$CR")"
+check "uncontrol --help names --forget" "--forget" "$(crp uncontrol --help)"
+# a store named by PROVOST_WORKSPACE that has CONTROLLED keeps the run files
+mkdir -p "$CR/p2"; echo two > "$CR/p2/g.txt"
+( cd "$CR/p2" && crp control >/dev/null )
+out="$(printf 'a,b\n1,2\n' | HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" PROVOST_ASYNC=0 "$PROVOST" --name t 2>&1)"
+check "a capture into a controlled store named by PROVOST_WORKSPACE keeps the run files" "g.txt" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" "$PROVOST" files c0001 2>&1)"
+check "...doctor names it as controlled" "controlled: $CR/p2" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" "$PROVOST" doctor 2>&1)"
+# the context manifest hashes files up to PROVOST_FILES_MAX_SIZE
+head -c 2097152 /dev/zero > "$CR/p2/big.bin"
+( cd "$CR/p2" && printf 'a,b\n3,4\n' | PROVOST_FILES_MAX_SIZE=4194304 crp --name t >/dev/null )
+check "a 2 MiB file is hashed in the context manifest when PROVOST_FILES_MAX_SIZE is 4 MiB" \
+    "$(printf 'big.bin\t2097152\t')" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+check_not "...not skipped" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+( cd "$CR/p2" && printf 'a,b\n5,6\n' | crp --name t >/dev/null )
+check "...and skipped above the 1 MiB default" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
 fi
 
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then

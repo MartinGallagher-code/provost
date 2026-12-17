@@ -83,8 +83,14 @@ Check the input's run manifest against profile \fIP\fR as it is filed (a
 A missing required key is a warning.
 .TP
 .BR --strict-manifest ", " --no-strict-manifest
-Refuse to file a capture whose run manifest lacks a required key (exit 1;
-in \fBbatch\fR, that input is not captured). Or \fBPROVOST_MANIFEST_STRICT=1\fR.
+Refuse to file a capture whose run manifest lacks a required key (exit 1).
+\fBrun\fR checks the keys \fB--manifest\fR and \fB--env\fR give before it
+starts the command, and a missing one refuses the run with the command never
+started; a key still missing once the command has run keeps its output, held
+in \fBunsorted\fR with the reason. Piped input is held the same way; a
+\fIFILE\fR (and a \fBbatch\fR input) is not captured. Or
+\fBPROVOST_MANIFEST_STRICT=1\fR, under which \fB--no-strict-manifest\fR
+still checks the keys, as a warning.
 .TP
 .BR --env ", " --env=modules ", " --no-env
 Record where the capture was taken in its \fB#%\fR prologue: the host,
@@ -254,11 +260,16 @@ A controlled directory's files as capture \fIid\fR kept them (default: the
 latest capture that kept any): list them (size, path), print \fIpath\fR, or
 write them all out into \fIdir\fR, a new or empty directory.
 .TP
-.B uncontrol \fR[\fIdir\fR]
-Release a controlled directory (its data is kept).
+.B uncontrol \fR[\fB--forget\fR] [\fIdir\fR]
+Release a controlled directory (its data is kept): captures run in it go to
+the global store again, and \fBinstances\fR lists it as \fBreleased\fR.
+\fB--forget\fR also drops it from that list (a released directory, or one
+that is gone, can be forgotten too); its data is still kept: delete
+\fIdir\fR\fB/.provost\fR to remove it for good.
 .TP
 .B instances
-List controlled directories.
+List controlled directories, and whether each is active: \fByes\fR,
+\fBreleased\fR or \fBgone\fR (no store there any more).
 .TP
 .B export \fR[\fB--redact\fR \fIpolicy\fR] [\fIfile\fR]
 Bundle the whole store (datasets + capture commits) into a portable file.
@@ -567,7 +578,8 @@ A run manifest is a \fB#%\fR prologue with agreed key names, so a result can be
 traced to the requirement it tests, the build it measured and the run that
 produced it. A profile names the keys, one a line:
 \fIkey\fR, \fBrun\fR or \fBpost\fR (known at run time, or decided after it),
-\fByes\fR or \fBno\fR (required), and a description. provost ships
+\fByes\fR or \fBno\fR (required), then, optionally, a description and an
+\fIenv\fR reading. provost ships
 \fIextract/manifests/default.tsv\fR (\fBreq\fR, \fBtest\fR,
 \fBtest.version\fR, \fBbuild.commit\fR, \fBbuild.sha256\fR,
 \fBbuild.toolchain\fR, \fBsched.job\fR, \fBrun.id\fR, \fBsut\fR,
@@ -1003,7 +1015,8 @@ The run-manifest profile, a \fINAME\fR or a \fI.tsv\fR file (same as
 .TP
 .B PROVOST_MANIFEST_STRICT
 \fB1\fR: refuse to file a capture whose manifest lacks a required key (same
-as \fB--strict-manifest\fR); \fB0\fR, the default: warn.
+as \fB--strict-manifest\fR); \fB0\fR, the default: warn. When it is
+\fB1\fR, \fB--no-strict-manifest\fR still checks, as a warning.
 .TP
 .B PROVOST_ENV
 \fB1\fR: record where each capture was taken (same as \fB--env\fR);
@@ -1128,7 +1141,8 @@ installed beside provost is found.
 .TP
 .B PROVOST_FILES_MAX_SIZE
 In a controlled directory, the largest file (bytes) committed with each run
-(default: 1048576; 0 keeps no files, only the manifest).
+(default: 1048576; 0 keeps no files, only the manifest). The manifest hashes
+files up to this size, and never below 1048576.
 .TP
 .B PROVOST_OPERATOR
 Who makes the captures, written in each commit's \fBOperator:\fR trailer
