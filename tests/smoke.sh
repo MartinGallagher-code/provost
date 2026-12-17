@@ -487,7 +487,8 @@ rcx () { PROVOST_WORKSPACE="$RCWS9" "$PROVOST" "$@"; }
 rcx run --name t printf 'a b\n1 2\n' >/dev/null 2>&1   # c0001 -> t
 rcx run --name t printf 'a b\n3 4\n' >/dev/null 2>&1   # c0002 -> t
 # (t.tsv taken out of git and put back untracked; the captures still record it)
-cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; git -C "$RCWS9" rm -q datasets/t.tsv; git -C "$RCWS9" commit -qm "untrack t" >/dev/null 2>&1; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
+# (tgit: a commit needs an identity, which CI's git does not have)
+cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; tgit "$RCWS9" rm -q datasets/t.tsv; tgit "$RCWS9" commit -qm "untrack t" >/dev/null; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
 check "rm --capture refuses over an untracked dataset it would rewrite" "uncommitted changes" "$(rcx rm -f --capture 1 2>&1 || true)"
 check "rm --capture leaves an untracked dataset as it was" "2" "$(tail -n +2 "$RCWS9/datasets/t.tsv" | wc -l | tr -d ' ')"
 # ...and untracked files are seen whatever status.showUntrackedFiles says.
