@@ -4238,6 +4238,96 @@ sb restore latest >/dev/null
 check "restore latest forgets it" "none" "$([[ -e "$SBWS/.git/provost-restored" ]] && echo kept || echo none)"
 fi
 
+if _part diff-search; then
+# diff leaves provost's n out wherever it sits: context columns come before
+# it, so a row inserted at the top diffs as one added row (PV-063).
+DFWS="$(mktemp -d)/.df"
+df_in () { PROVOST_WORKSPACE="$DFWS" "$PROVOST" --sync "$@" >/dev/null 2>&1; }
+printf '#%% host=n01\nNAME VAL\na 1\nb 2\nc 3\n' | df_in --context-columns --name t
+printf '#%% host=n01\nNAME VAL\nz 0\na 1\nb 2\nc 3\n' | df_in --context-columns --name t
+check "the dataset has a context column before n" "#	capture	host	n	NAME	VAL" "$(head -n 1 "$DFWS/datasets/t.tsv")"
+dfo="$(PROVOST_WORKSPACE="$DFWS" "$PROVOST" diff t 2>&1)"
+check "diff with context columns shows exactly one added row" "+ n01	z	0" "$dfo"
+check "...and no removed row" "0" "$(grep -c '^  - ' <<< "$dfo" || true)"
+check "...one added row only" "1" "$(grep -c '^  + ' <<< "$dfo" || true)"
+check "...and counts the rest the same" "(3 rows the same)" "$dfo"
+check_not "...with n out of the header" "	n	" "$(sed -n 's/^    //p' <<< "$dfo")"
+printf 'n v\n5 6\n7 8\n' | df_in --name nn
+printf 'n v\n5 6\n9 8\n' | df_in --name nn
+dfo="$(PROVOST_WORKSPACE="$DFWS" "$PROVOST" diff nn 2>&1)"
+check "a data column called n is compared (provost's is _n)" "+ 9	8" "$dfo"
+check "...beside the rows the same" "(1 row the same)" "$dfo"
+# search reports a pattern git grep rejects (exit 2, git's message), takes a
+# basic regular expression (-E an extended one), and --output honours the
+# dataset names (PV-064).
+SRWS="$(mktemp -d)/.sr"
+printf 'a b\nv 2\nw 3\n' | PROVOST_WORKSPACE="$SRWS" "$PROVOST" --sync --name t1 >/dev/null 2>&1
+printf 'c d\nv 9\n' | PROVOST_WORKSPACE="$SRWS" "$PROVOST" --sync --name t2 >/dev/null 2>&1
+sr () { PROVOST_WORKSPACE="$SRWS" "$PROVOST" search "$@" 2>&1; echo "rc=$?"; }
+check "a bad pattern exits 2" "rc=2" "$(sr '[')"
+check "...with git's message" "Invalid regular expression" "$(sr '[')"
+check_not "...not 'no match'" "no dataset rows match" "$(sr '[')"
+check "...under --output too" "rc=2" "$(sr --output '[')"
+check "a real empty result still says so, exit 0" "no dataset rows match 'zzz'.
+rc=0" "$(sr zzz)"
+check "the pattern is basic: v|w matches nothing" "no dataset rows match 'v|w'" "$(sr 'v|w')"
+check "...v\\|w matches both" "t1 (2 rows)" "$(sr 'v\|w' t1)"
+check "-E takes an extended one" "t1 (2 rows)" "$(sr -E 'v|w' t1)"
+check "an unknown dataset name is an error" "no such dataset: nosuch" "$(sr v nosuch)"
+sro="$(sr --output v t1)"
+check "--output NAME searches only that dataset's captures" "c0001 2 v 2" "$(sq <<< "$sro")"
+check_not "...not the others'" "c0002" "$sro"
+check "--output refuses an unknown dataset" "no such dataset: nosuch" "$(sr --output v nosuch)"
+check "search --help says the pattern is a basic regular expression" "basic regular expression" "$("$PROVOST" search --help)"
+fi
+
+if _part launchers; then
+# run looks through the cluster launchers to name the dataset after the job
+# step's tool (PV-053). Stand-ins print a table whatever they are given: the
+# name does not depend on what the launcher runs.
+LCB="$(mktemp -d)"
+for l in srun salloc mpirun mpiexec orterun pdsh; do
+    printf '#!/bin/sh\nprintf "NODE LOAD\\nn01 0.5\\nn02 0.7\\n"\n' > "$LCB/$l"; chmod +x "$LCB/$l"
+done
+LCWS="$(mktemp -d)/.lc"
+lc () { PATH="$LCB:$PATH" PROVOST_WORKSPACE="$LCWS" "$PROVOST" run "$@" 2>&1; }
+check "srun -N2 -p batch TOOL files under TOOL" "dataset 'ior'" "$(lc srun -N2 -p batch ior -w -t 1m)"
+check "srun --ntasks 4 --partition=gpu TOOL" "dataset 'stream'" "$(lc srun --ntasks 4 --partition=gpu stream)"
+check "mpirun -np 4 TOOL" "dataset 'osu_bw'" "$(lc mpirun -np 4 osu_bw)"
+check "mpiexec -n 4 --hostfile h TOOL" "dataset 'xhpl'" "$(lc mpiexec -n 4 --hostfile h xhpl)"
+check "mpirun --mca KEY VALUE (two values) TOOL" "dataset 'osu_latency'" "$(lc mpirun --mca btl self -np 2 osu_latency)"
+check "salloc -N2 mpirun -np 4 TOOL (nested)" "dataset 'hpcg'" "$(lc salloc -N2 mpirun -np 4 hpcg)"
+check "orterun -np 2 nice -n 5 TOOL (a wrapper inside)" "dataset 'dgemm'" "$(lc orterun -np 2 nice -n 5 dgemm)"
+check "pdsh is not looked through (each line carries the host)" "dataset 'pdsh'" "$(lc pdsh -w n01,n02 uptime)"
+check "run --help names the launchers" "srun/salloc/mpirun/mpiexec" "$("$PROVOST" run --help)"
+fi
+
+if _part export-meta; then
+# A redacted export does not put meta.tsv's own record through the secret
+# rules (PV-052): a capture that had password= scrubbed keeps "redacted
+# password=1", and the export counts only the secrets it found itself.
+EMD="$(mktemp -d)"; EMWS="$EMD/.em"
+printf 'password=hunter2\nuser=bob\n' > "$EMD/s.txt"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" run --name cfg cat "$EMD/s.txt" >/dev/null 2>&1
+check "the capture scrubbed the password" "redacted	password=1" "$(cat "$EMWS/captures/c0001/meta.tsv")"
+printf 'domain = example.invalid\nkey = %s/k\n' "$EMD" > "$EMD/p.policy"
+em_out="$(PROVOST_WORKSPACE="$EMWS" "$PROVOST" export --redact "$EMD/p.policy" "$EMD/out.bundle" 2>&1)"
+check "the export counts no secret of its own" "0 secret(s) scrubbed" "$em_out"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" import "$EMD/out.bundle" "$EMD/imp" >/dev/null 2>&1
+check "the exported meta.tsv says what the source's says" "redacted	password=1" "$(cat "$EMD/imp/captures/c0001/meta.tsv" 2>&1)"
+check_not "...not a scrubbed record" "[REDACTED:password]" "$(cat "$EMD/imp/captures/c0001/meta.tsv" 2>&1)"
+check "the imported copy verifies" "verify: no findings" "$(PROVOST_WORKSPACE="$EMD/imp" "$PROVOST" verify 2>&1)"
+# A user's text in meta.tsv is still scrubbed: a secret in the command line.
+PROVOST_WORKSPACE="$EMWS" PROVOST_REDACT=0 "$PROVOST" run --name t2 echo password=hunter2 >/dev/null 2>&1 || true
+check "(the capture kept the secret in its command)" "hunter2" "$(cat "$EMWS/captures/c0002/meta.tsv")"
+em_out="$(PROVOST_WORKSPACE="$EMWS" "$PROVOST" export --redact "$EMD/p.policy" "$EMD/out2.bundle" 2>&1)"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" import "$EMD/out2.bundle" "$EMD/imp2" >/dev/null 2>&1
+check_not "a secret in a capture's command is still scrubbed" "hunter2" "$(cat "$EMD/imp2/captures/c0002/meta.tsv" 2>&1)"
+check "...in place" "[REDACTED:password]" "$(cat "$EMD/imp2/captures/c0002/meta.tsv" 2>&1)"
+check "...and counted" "secret(s) scrubbed" "$em_out"
+check_not "...the count is not zero" " 0 secret(s) scrubbed" "$em_out"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do

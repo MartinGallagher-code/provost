@@ -3926,8 +3926,9 @@ _show_failures () {
 # ---------------------------------------------------------------------------
 # Dataset naming for `run`: the command's basename, looking through common
 # wrappers (sudo, doas, env, nice, ionice, nohup, time, command, exec, stdbuf,
-# timeout) and their options. `xargs` is NOT a wrapper. Prints a valid dataset
-# name, or nothing.
+# timeout) and cluster launchers (srun, salloc, mpirun, mpiexec, orterun) and
+# their options. `xargs` is NOT a wrapper. Prints a valid dataset name, or
+# nothing.
 # ---------------------------------------------------------------------------
 _run_name () {
     local -a a=("$@") sp=()
@@ -4024,6 +4025,39 @@ _run_name () {
                     *) break ;;
                 esac; done
                 i=$((i+1)) ;;                          # the DURATION
+            # Cluster launchers (PV-053): a job step's own tool names the
+            # dataset, not 'srun'. An option that takes a value takes the next
+            # word unless it is given as -N2 or --opt=value. (pdsh and clush
+            # are not looked through: each line of theirs carries the host,
+            # so their output is not the tool's alone; the engine takes
+            # --name as the hint for them.)
+            srun|salloc)
+                i=$((i+1))
+                while (( i < n )); do case "${a[i]}" in
+                    --) i=$((i+1)); break ;;
+                    -A|-B|-c|-C|-D|-d|-e|-G|-i|-J|-L|-m|-M|-N|-n|-o|-p|-q|-r|-S|-t|-T|-w|-W|-x|\
+                    --account|--extra-node-info|--cpus-per-task|--constraint|--chdir|--dependency|--error|\
+                    --gpus|--input|--job-name|--licenses|--distribution|--clusters|--nodes|--ntasks|--output|\
+                    --partition|--qos|--relative|--core-spec|--time|--threads|--nodelist|--wait|--exclude|\
+                    --gres|--mem|--mem-per-cpu|--mem-per-gpu|--gpus-per-node|--gpus-per-task|--ntasks-per-node|\
+                    --cpu-bind|--mpi|--reservation|--export|--begin|--comment|--het-group|--network|--nice|\
+                    --signal|--switches|--time-min|--tmp|--uid|--gid|--wckey|--cpus-per-gpu|--mail-type|--mail-user) i=$((i+2)) ;;
+                    -*) i=$((i+1)) ;;
+                    *) break ;;
+                esac; done ;;
+            mpirun|mpiexec|orterun|mpiexec.hydra)
+                i=$((i+1))
+                while (( i < n )); do case "${a[i]}" in
+                    --) i=$((i+1)); break ;;
+                    --mca|-mca|-gmca|--gmca|-genv|-env|--tune) i=$((i+3)) ;;
+                    -n|-np|--np|-c|-N|-npernode|--npernode|-npersocket|-ppn|-H|-host|--host|-hosts|\
+                    -hostfile|--hostfile|-machinefile|--machinefile|-f|-x|-wdir|--wdir|-wd|-path|--path|\
+                    --map-by|-map-by|--bind-to|-bind-to|--rank-by|-rank-by|--prefix|-prefix|--app|\
+                    -launcher|-bootstrap|-iface|-genvlist|-envlist|-configfile|-rankfile|--rankfile|\
+                    --output-filename|-output-filename|--report-uri|-tv|--timeout|-timeout) i=$((i+2)) ;;
+                    -*) i=$((i+1)) ;;
+                    *) break ;;
+                esac; done ;;
             *)
                 w="$(_sanitize_name "$w")"
                 [[ "$w" == unsorted ]] && w="unsorted-cmd"   # never the triage bucket
@@ -4042,8 +4076,11 @@ _usage_text () {
 usage: provost run [options] [--] <command> [args...]
   Execute a command, capture its combined stdout+stderr as a commit,
   auto-detect the format and file it as a dataset named after the command
-  (sudo/env/nice/timeout/... wrappers are looked through): 'provost run df -h'
-  files into dataset 'df'. Exits with the command's own exit status.
+  (sudo/env/nice/timeout/... wrappers and the srun/salloc/mpirun/mpiexec/
+  orterun launchers are looked through): 'provost run df -h' files into
+  dataset 'df', 'provost run srun -N2 ior ...' into 'ior'. For pdsh, clush
+  and other relays (cat, ssh, xargs, ...) --name names the dataset and tells
+  the engine what the output is. Exits with the command's own exit status.
   Interrupted (Ctrl-C, SIGTERM, SIGHUP) while it runs, it files what the
   command printed, marked interrupted, and exits 130 (143, 129); a second
   signal stops it with nothing filed (INTERRUPTED RUNS in 'provost help
@@ -4292,22 +4329,30 @@ EOF
         unlisten) echo "usage: provost unlisten CMD...    stop capturing CMD every time it runs" ;;
         search) cat <<'EOF'
 usage: provost search PATTERN [NAME...] [options]
-  Find the dataset rows that match PATTERN (a regular expression, matched
-  anywhere in the row, '#' and capture included) with git grep, shown as a
-  table per dataset. NAME... limits it to those datasets.
+  Find the dataset rows that match PATTERN, matched anywhere in the row ('#'
+  and capture included), with git grep, shown as a table per dataset.
+  PATTERN is a basic regular expression, as grep takes by default: 'a|b' is
+  the three characters, 'a\|b' either word; -E takes an extended one.
+  NAME... limits it to those datasets; a name that is not one is an error.
 options:
   -i, -F, -w              ignore case / a fixed string / whole words
+  -E, --extended-regexp   PATTERN is an extended regular expression (a|b, a+)
   --at ID                 search the store as it stood after capture ID
-  --output                search the captured outputs instead (capture, line, text)
+  --output                search the captured outputs instead (capture, line,
+                          text); with NAME..., only the captures those
+                          datasets' rows came from
   --files                 search a controlled directory's files as the latest
                           run kept them (or capture ID's, with --at)
+  Exits 0 when nothing matches (and says so), 2 when git grep cannot use
+  PATTERN (its message is shown).
 EOF
             ;;
         diff) cat <<'EOF'
 usage: provost diff [NAME] [A [B]] [-- PATH...]
   What changed between capture A and capture B: for each dataset, the rows
   only A filed (-) and only B filed (+), compared without the columns
-  provost adds; and, in a controlled directory, which files changed. With
+  provost adds ('#', capture and n, wherever they sit; context columns are
+  compared as data); and, in a controlled directory, which files changed. With
   NAME, only that dataset, and the default captures are its own.
   No A: the last two captures; A alone: A against the capture before it.
   A and B are capture ids: c0007, 7, latest or latest~1.
@@ -5311,6 +5356,18 @@ cmd_files () {
 # outputs (--output), or a controlled directory's run files (--files); as the
 # store stands, or as it stood after a capture (--at).
 # ---------------------------------------------------------------------------
+# _search_grep OUT REV -- PATHSPEC... — git grep for cmd_search's PATTERN
+# (pat, gopt) into OUT. git grep's 1 is "no match": OUT is left empty and the
+# status is 0. Anything else it refuses (a bad pattern) is reported with git's
+# own message and exit 2 (PV-064): it used to read as "no match".
+_search_grep () {
+    local out="$1" rc=0; shift
+    _git grep -I -n "${gopt[@]}" -e "$pat" "$@" > "$out" 2> "$out.err" || rc=$?
+    (( rc <= 1 )) && return 0
+    sed 's/^/git: /' "$out.err" >&2
+    printf '%serror%s search: git grep could not use the pattern %s (status %s).\n' "$C_ERR" "$C_RST" "'$pat'" "$rc" >&2
+    exit 2
+}
 cmd_search () {
     local pat="" what=rows at="" v
     local -a gopt=() names=()
@@ -5320,6 +5377,7 @@ cmd_search () {
             -i|--ignore-case) gopt+=(-i); shift ;;
             -F|--fixed-strings) gopt+=(-F); shift ;;
             -w|--word-regexp) gopt+=(-w); shift ;;
+            -E|--extended-regexp) gopt+=(-E); shift ;;
             --output) what=output; shift ;;
             --files) what=files; shift ;;
             --at) [[ $# -ge 2 ]] || usage_die "--at needs a capture id (e.g. c0007)."
@@ -5340,17 +5398,38 @@ cmd_search () {
             [[ -n "$at" ]] || die "no run files yet — they are kept for captures made in a controlled directory (see 'provost control')."
         fi
         _git rev-parse -q --verify "refs/tags/files-$at" >/dev/null 2>&1 || die "capture $at kept no files (see 'provost files')."
+        _mktempd search
+        _search_grep "$_MKTEMPD/hits" "files-$at" -- || return
         info "files of $at matching '$pat' (path:line:text):"
-        _git grep -I -n "${gopt[@]}" -e "$pat" "files-$at" -- 2>/dev/null | sed "s/^files-$at://"
+        sed "s/^files-$at://" "$_MKTEMPD/hits"
         return 0
     fi
     if [[ -n "$at" ]]; then
         _git rev-parse -q --verify "refs/tags/capture-$at" >/dev/null 2>&1 || die "no such capture: $at (see 'provost log')."
         rev="capture-$at"
     fi
+    # A name that is not a dataset (at REV) is an error, with --output or not.
+    for v in ${names[@]+"${names[@]}"}; do
+        _git cat-file -e "$rev:datasets/$v.tsv" 2>/dev/null || die "no such dataset: $v${at:+ at $at} (try 'provost ls')."
+    done
     _mktempd search; local hits="$_MKTEMPD/hits"
     if [[ "$what" == output ]]; then
-        _git grep -I -n "${gopt[@]}" -e "$pat" "$rev" -- 'captures/*/output.txt' > "$hits" 2>/dev/null || true
+        # With NAME...: only the captures that filed rows into those datasets.
+        local -a ospec=()
+        if (( ${#names[@]} )); then
+            _git show "$rev:provenance.tsv" > "$_MKTEMPD/prov" 2>/dev/null || : > "$_MKTEMPD/prov"
+            for v in "${names[@]}"; do
+                _git show "$rev:datasets/$v.tsv" 2>/dev/null | awk -F'\t' -v P="$_MKTEMPD/prov" '
+                    BEGIN { while ((getline l < P) > 0) { if (++pn == 1) continue; split(l, f, "\t"); pc[f[1]] = f[3] } }
+                    FNR == 1 { col = ($1 == "#" && $2 ~ /^_*capture$/); next }
+                    { c = col ? $2 : pc[$1]; if (c ~ /^c[0-9]+$/) print c }'
+            done | awk '!seen[$0]++' > "$_MKTEMPD/caps"
+            while IFS= read -r v; do ospec+=("captures/$v/output.txt"); done < "$_MKTEMPD/caps"
+            (( ${#ospec[@]} )) || { info "no captured output matches '$pat' (the datasets named have no rows)."; return 0; }
+        else
+            ospec=('captures/*/output.txt')
+        fi
+        _search_grep "$hits" "$rev" -- "${ospec[@]}" || return
         [[ -s "$hits" ]] || { info "no captured output matches '$pat'."; return 0; }
         # REV:captures/<id>/output.txt:LINE:TEXT -> capture, line, text
         R="$rev:" awk 'BEGIN { r = ENVIRON["R"]; print "capture\tline\ttext" }
@@ -5361,7 +5440,7 @@ cmd_search () {
     local -a spec=()
     if (( ${#names[@]} )); then for v in "${names[@]}"; do spec+=("datasets/$v.tsv"); done
     else spec=(datasets ':(exclude)datasets/unsorted.tsv' ':(exclude)datasets/types'); fi
-    _git grep -I -n "${gopt[@]}" -e "$pat" "$rev" -- "${spec[@]}" > "$hits" 2>/dev/null || true
+    _search_grep "$hits" "$rev" -- "${spec[@]}" || return
     # REV:datasets/NAME.tsv:LINE:ROW — line 1 is the header, not a row.
     R="$rev:" awk -v OFS='\t' 'BEGIN { r = ENVIRON["R"] }
         { s = substr($0, length(r) + 1); i = index(s, ":"); p = substr(s, 1, i - 1); s = substr(s, i + 1)
@@ -5445,20 +5524,23 @@ cmd_diff () {
         ds="$(basename "$f" .tsv)"
         [[ -z "$name" || "$ds" == "$name" ]] || continue
         # Rows from A and from B, without the columns provost adds ('#',
-        # capture, n): a row is the same when its data is. Removed rows in A's
+        # capture, n): a row is the same when its data is. provost's n is
+        # the `n` column with the most leading underscores (it is renamed
+        # _n, __n, ... past any data column of that name), wherever it sits:
+        # context columns come before it (PV-063). Removed rows in A's
         # order, added rows in B's, then a count of the rows both have.
         awk -F'\t' -v OFS='\t' -v P="$prov" -v A="$a" -v B="$b" -v DS="$ds" '
             FILENAME == P { if (FNR > 1) pc[$1] = $3; next }
             FNR == 1 {
                 col = ($1 == "#" && $2 ~ /^_*capture$/); first = col ? 3 : 2
-                if ($first == "n" || $first ~ /^_+n$/) first++
-                hdr = ""; for (i = first; i <= NF; i++) hdr = hdr (i > first ? OFS : "") $i
+                nc = 0; for (i = first; i <= NF; i++) if ($i ~ /^_*n$/ && (!nc || length($i) > length($nc))) nc = i
+                hdr = ""; for (i = first; i <= NF; i++) if (i != nc) hdr = hdr (hdr != "" ? OFS : "") $i
                 next
             }
             {
                 c = col ? $2 : pc[$1]
                 if (c != A && c != B) next
-                r = ""; for (i = first; i <= NF; i++) r = r (i > first ? OFS : "") $i
+                r = ""; sep = ""; for (i = first; i <= NF; i++) if (i != nc) { r = r sep $i; sep = OFS }
                 if (c == A) { ra[++na] = r; ca[r]++ } else { rb[++nb] = r; cb[r]++ }
             }
             END {
@@ -8788,7 +8870,9 @@ THE STORE
 DATASET NAMES
     'provost run CMD ...' files into a dataset named after CMD's basename
     (sudo, doas, env, nice, ionice, nohup, time, command, exec, stdbuf and
-    timeout are skipped, with their options). Piped input is named after the
+    timeout are skipped, with their options, and so are the cluster launchers
+    srun, salloc, mpirun, mpiexec and orterun; pdsh and clush are not, as
+    their output carries each host). Piped input is named after the
     parser that read it (csv, free, aligned-columns, ...). --name sets it.
     Names: letters, digits, '.', '_' and '-', starting with a letter or
     digit, no '..'. A capture of the same name with different columns

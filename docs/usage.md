@@ -16,6 +16,13 @@ $ provost listen <cmd>                 # file <cmd>'s output every time it runs 
 
 `provost run df -h` files into a dataset called `df` — wrappers such as `sudo`,
 `env`, `nice` and `timeout` are looked through, so `sudo df -h` is `df` too.
+The wrappers looked through, with their options, are `sudo`, `doas`, `env`,
+`nice`, `ionice`, `nohup`, `time`, `command`, `exec`, `stdbuf` and `timeout`,
+and the cluster launchers `srun`, `salloc`, `mpirun`, `mpiexec` and `orterun`:
+`provost run srun -N2 -p batch ior -w` files into `ior`. `pdsh` and `clush` are
+not looked through, since each line of their output carries the host; for
+them, as for other relays (`cat`, `ssh`, `xargs`, `watch`), `--name` names the
+dataset and is the engine's hint about what the output is.
 Injected input has no command, so it is named after the parser that recognised
 it (`csv`, `json-array`, `aligned-columns`, …); `--name` sets the name for either.
 
@@ -162,6 +169,12 @@ the store to the present, which can be a commit past the newest capture (an
 A word that is a capture ID is read as one where a command takes either an ID
 or a name, as `7` already was: `provost diff latest` is the newest capture, and
 `provost files -- latest` the path called `latest`.
+
+`provost diff` compares rows by their data alone: it leaves out the columns
+provost adds, `#`, `capture` and `n` (renamed `_n` where the data has a column
+called `n`), wherever they sit, so a dataset with context columns
+(`--context-columns`, which come before `n`) diffs as one without them. The
+context columns themselves are compared, as data.
 
 ## Getting data out
 

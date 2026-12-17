@@ -334,8 +334,9 @@ Alias: \fBfind\fR.
 .B diff \fR[\fINAME\fR] [\fIa\fR [\fIb\fR]] [\fB--\fR \fIpath\fR...]
 What changed between capture \fIa\fR and capture \fIb\fR: per dataset, the
 rows only \fIa\fR filed (\fB-\fR) and only \fIb\fR filed (\fB+\fR),
-compared without \fB#\fR, \fBcapture\fR and \fBn\fR, and a count of the rows
-both have; and, when both kept a controlled directory's files, which files
+compared without \fB#\fR, \fBcapture\fR and \fBn\fR wherever they sit
+(context columns come before \fBn\fR, and are compared as data), and a count
+of the rows both have; and, when both kept a controlled directory's files, which files
 changed (with \fIpath\fR: their full diff). Default: the last two captures,
 or \fINAME\fR's last two; \fIa\fR alone is compared with the capture before
 it.
@@ -605,7 +606,11 @@ them.
 through the wrappers \fBsudo\fR, \fBdoas\fR, \fBenv\fR (with its
 \fIVAR\fR=\fIval\fR arguments), \fBnice\fR, \fBionice\fR, \fBnohup\fR,
 \fBtime\fR, \fBcommand\fR, \fBexec\fR, \fBstdbuf\fR and \fBtimeout\fR (with its
-duration) and their options; \fBxargs\fR is not a wrapper. So
+duration), and the cluster launchers \fBsrun\fR, \fBsalloc\fR, \fBmpirun\fR,
+\fBmpiexec\fR and \fBorterun\fR, and their options; \fBxargs\fR is not a
+wrapper, and \fBpdsh\fR and \fBclush\fR are not looked through (their output
+carries each host): name their datasets with \fB--name\fR, which also tells
+the engine what the output is. So
 .B provost run sudo df -h
 files into \fBdf\fR. Injected input is named after the winning parser (e.g.
 \fBcsv\fR, \fBfree\fR, \fBaligned-columns\fR). \fB--name\fR overrides both.
