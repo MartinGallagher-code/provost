@@ -485,7 +485,8 @@ RCWS9="$(mktemp -d)/.rmc9"
 rcx () { PROVOST_WORKSPACE="$RCWS9" "$PROVOST" "$@"; }
 rcx run --name t printf 'a b\n1 2\n' >/dev/null 2>&1   # c0001 -> t
 rcx run --name t printf 'a b\n3 4\n' >/dev/null 2>&1   # c0002 -> t
-cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; rcx rm -f --no-purge t >/dev/null 2>&1; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
+# (t.tsv taken out of git and put back untracked; the captures still record it)
+cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; git -C "$RCWS9" rm -q datasets/t.tsv; git -C "$RCWS9" commit -qm "untrack t" >/dev/null 2>&1; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
 check "rm --capture refuses over an untracked dataset it would rewrite" "uncommitted changes" "$(rcx rm -f --capture 1 2>&1 || true)"
 check "rm --capture leaves an untracked dataset as it was" "2" "$(tail -n +2 "$RCWS9/datasets/t.tsv" | wc -l | tr -d ' ')"
 # ...and untracked files are seen whatever status.showUntrackedFiles says.
@@ -860,13 +861,16 @@ check "instances lists the controlled dir" "$PROJ" "$inst_out"
 rm -f "$PROJ/.provost/CONTROLLED"
 ( cd "$PROJ" && PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control >/dev/null 2>&1 )
 check "control does not duplicate a registry entry" "1" "$(grep -c "^$PROJ	" "$GH/instances.tsv" || true)"
-# uncontrol matches the directory literally, not as a regex ('a.b' ≠ 'aXb')
+# uncontrol --forget matches the directory literally, not as a regex
+# ('a.b' ≠ 'aXb'); a plain uncontrol keeps the row, as released (PV-062)
 RX="$(mktemp -d)"; mkdir -p "$RX/a.b" "$RX/aXb"
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control "$RX/aXb" >/dev/null 2>&1
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control "$RX/a.b" >/dev/null 2>&1
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" uncontrol "$RX/a.b" >/dev/null 2>&1
-check "uncontrol removes only its own directory (fixed-string match)" "$RX/aXb" "$(cat "$GH/instances.tsv")"
-check_not "uncontrol removed the released directory" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+check "uncontrol keeps the released directory's row" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" uncontrol --forget "$RX/a.b" >/dev/null 2>&1
+check "uncontrol --forget removes only its own directory (fixed-string match)" "$RX/aXb" "$(cat "$GH/instances.tsv")"
+check_not "uncontrol --forget removed the released directory" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
 # control refuses the home directory, /, a directory holding the home
 # directory, and one whose .provost is the global store (PV-049): exit 2, and
 # nothing written, not even the registry row.
@@ -3754,7 +3758,7 @@ if [[ -f "$MWS/captures/c0001/meta.tsv" ]]; then
 fi
 # disposal is all or nothing: a move that fails puts the store back, with no disposal log
 LF="$(mktemp -d)"
-printf '#!/usr/bin/env bash\nfor a; do case "$a" in */.rm.*/prov) exit 7 ;; esac; done\nexec %q "$@"\n' "$(command -v mv)" > "$LF/mv"; chmod +x "$LF/mv"
+printf '#!/usr/bin/env bash\ncase "$1" in */.rm.*/prov) exit 7 ;; esac\nexec %q "$@"\n' "$(command -v mv)" > "$LF/mv"; chmod +x "$LF/mv"
 FWS="$(mktemp -d)/.f"
 lpf () { PROVOST_WORKSPACE="$FWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
 PATH="$LT/fd:$PATH" FAKE_TS=2020-01-01T00:00:00Z lpf run --name t printf 'a b\n1 2\n' >/dev/null

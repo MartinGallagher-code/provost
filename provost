@@ -562,7 +562,7 @@ _replace_file () {
     [[ -e "$dest" ]] && m="$(_perm_bits "$dest")"
     [[ "$m" =~ ^[0-7]{3,4}$ ]] || m="$(printf '%o' $(( 8#666 & ~8#$(umask) )))"
     chmod "$m" "$tmp" 2>/dev/null || true
-    mv -f -- "$tmp" "$dest"
+    mv "$tmp" "$dest"           # (TMP is always a path provost made: never an option)
 }
 _vet_store_config () {
     local gd="$PROVOST_WORKSPACE/.git" cfg me p bad
