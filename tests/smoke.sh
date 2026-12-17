@@ -999,8 +999,9 @@ check "meta.tsv records the command's name" "command_name	mpstat" "$(lastmeta)"
 check "...and that it did not change the winner" "command_changed	no" "$(lastmeta)"
 check_not "...and no parser for another command won" "command_fit" "$(lastmeta)"
 cn_out="$(PATH="$CMDBIN:$PATH" "$PROVOST" run --sync zz-report 2>&1)"
-check "run: another command's parser still wins by a clear margin" "strategy sysstat" "$cn_out"
+check "run: a command no parser is written for leaves the content's winner" "strategy sysstat" "$cn_out"
 check "meta.tsv says the winner is written for another command" "command_fit	sysstat is a parser written for another command than zz-report" "$(lastmeta)"
+check "...and that nothing ranked it lower (PV-065)" "none is written for zz-report, so nothing ranked it lower" "$(lastmeta)"
 NST_IN="$HERE/corpus/inputs/netstat-anp.txt"
 cn_out="$("$PROVOST" run --sync --name netstat -- cat "$NST_IN" 2>&1)"
 check "run --name netstat cat FILE: netstat -anp's 7-column table" "strategy aligned-columns" "$cn_out"
@@ -1103,6 +1104,11 @@ check "a positional part of prose split into words is still declined" \
 check "PROVOST_MODEL must be 0 or 1" "2" "$(PROVOST_MODEL=2 rc_of "$PROVOST" --sync "$COV_IN")"
 check "--model is documented" "--model" "$("$PROVOST" inject --help 2>&1)"
 check "--strict-model is documented" "--strict-model" "$("$PROVOST" inject --help 2>&1)"
+check "run --help lists --context-columns (PV-067)" "--context-columns" "$("$PROVOST" run --help 2>&1)"
+check "...and every capture option it lists, the completion offers" "<>" \
+    "<$(cpo="$(sed -n 's/^ *local capopts="\(.*\)"$/\1/p' "$HERE/../completions/provost.bash")"
+       for v in run inject batch; do "$PROVOST" $v --help 2>&1; done | grep -oE -- '--[a-z][a-z-]*[a-z]' | sort -u \
+       | while read -r o; do case " $cpo --jobs --from " in *" $o "*) ;; *) printf '%s ' "$o" ;; esac; done)>"
 if command -v python3 >/dev/null 2>&1; then
     LM_IN="$HERE/benchmark/round3/inputs/005-cmake-cache-advanced-help.txt"
     LWS="$(mktemp -d)/.model"
@@ -1143,6 +1149,8 @@ if command -v python3 >/dev/null 2>&1; then
     check "...exit 4" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" rc_of "$PROVOST" --sync --strict-model "$LM_IN")"
     check "...and nothing is filed" "0" "$(find "$LWS6/captures" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
     check "PROVOST_MODEL_STRICT=1 does the same" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL=1 PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync "$LM_IN")"
+    check "...and alone, as --strict-model: it turns the model on too (PV-067)" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync "$LM_IN")"
+    check "...a --no-model after it still turns the model off" "0" "$(PROVOST_WORKSPACE="$(mktemp -d)/.lmstrictoff" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync --no-model "$LM_IN")"
     check "PROVOST_MODEL_STRICT must be 0 or 1" "2" "$(PROVOST_MODEL_STRICT=2 rc_of "$PROVOST" --sync "$COV_IN")"
     check "--strict-model with no LM asked for: the trees, as --model" "strategy layout-model" \
         "$(PROVOST_WORKSPACE="$(mktemp -d)/.lmstrict0" PROVOST_LAYOUT_LM=0 "$PROVOST" --sync --strict-model "$LM_IN" 2>&1)"
@@ -2961,6 +2969,13 @@ check "check-manifest --strict exits 1 when one is incomplete" "1" "$(PROVOST_WO
 check "check-manifest --strict exits 0 when all are complete" "0" "$(PROVOST_WORKSPACE="$MWS" rc_of "$PROVOST" check-manifest --strict c0001 mf)"
 check "check-manifest NAME checks the captures that fed it" "c0002 incomplete" "$(mp check-manifest noreq | sq)"
 check_not "...and only those" "c0001" "$(mp check-manifest noreq)"
+check "check-manifest 2 is capture c0002, as diff reads a bare number (PV-067)" "c0002 incomplete req" "$(mp check-manifest 2 | sq)"
+check_not "...that capture only" "c0001" "$(mp check-manifest 2)"
+check "check-manifest 9 names the capture the store lacks" "no such capture in the store: c0009" "$(mp check-manifest 9)"
+MWS2="$(mktemp -d)/.mws2"
+PROVOST_WORKSPACE="$MWS2" "$PROVOST" --name 77 "$MD/plain.txt" >/dev/null 2>&1
+check "...a dataset named with digits only is still found when there is no such capture" "c0001" \
+    "$(PROVOST_WORKSPACE="$MWS2" "$PROVOST" check-manifest 77 2>&1)"
 check "check-manifest --profile proposal uses that profile's names" "rvtm_id" "$(mp check-manifest --profile proposal c0001)"
 # a store's own profile, and PROVOST_MANIFEST_PROFILE
 printf 'host\trun\tyes\tthe host\n' > "$MWS/manifest-profile.tsv"
@@ -3763,9 +3778,11 @@ check "...the archive still has it, and verifies" "verify: no findings" "$(lp ar
 check "prune needs --policy: there is no default retention (exit 2)" "2" "$(lrc prune)"
 check "...and says so" "provost has no retention of its own" "$(lp prune)"
 printf 'dataset=t keep-forever\n' > "$LT/bad1"
-check "a policy line with an unknown word is refused, by line (exit 2)" "line 1: 'keep-forever' is not keep-days=N or keep-last=N" "$(lp prune --policy "$LT/bad1")"
+check "a policy line with an unknown word is refused, by line" "line 1: 'keep-forever' is not keep-days=N or keep-last=N" "$(lp prune --policy "$LT/bad1")"
+check "...a bad policy file exits 1, as a bad manifest profile does, not 2 (PV-067)" "1" "$(lrc prune --policy "$LT/bad1")"
 printf '# nothing\n\n' > "$LT/bad2"
 check "a policy with no rules is refused" "has no rules" "$(lp prune --policy "$LT/bad2")"
+check "...(exit 1)" "1" "$(lrc prune --policy "$LT/bad2")"
 printf 'disks keep-days=1\n' > "$LT/bad3"
 check "a rule must start with a selector" "a rule starts with dataset=NAME" "$(lp prune --policy "$LT/bad3")"
 cat > "$LT/policy" <<'POLICY'
@@ -4666,12 +4683,15 @@ mkdir -p "$TM/plug"
 check "--plugin-dir=DIR works" "plugin_dir	$TM/plug" \
     "$(printf 'a,b\n1,2\n' | tp --plugin-dir="$TM/plug" --name pd >/dev/null; cat "$TWS/captures/$(ls "$TWS/captures" | sort | tail -1)/meta.tsv")"
 check "--plugin-dir= with nothing is a usage error (exit 2)" "2" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" --plugin-dir= x.txt)"
-# command_fit says when the detection was reused, not ranked
+# command_fit says when the detection was reused, not ranked. lsblk has
+# parsers of its own, none of which reads mpstat's output: sysstat, written
+# for another command, wins by the margin (a command with no parser at all,
+# zz-report in core, ranks nothing lower).
 CFB="$(mktemp -d)"; CFW="$TM/.cf"
-printf '#!/bin/sh\ncat "%s"\n' "$HERE/corpus/inputs/mpstat.txt" > "$CFB/zz-report"; chmod +x "$CFB/zz-report"
-PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run zz-report >/dev/null 2>&1
-PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run zz-report >/dev/null 2>&1
-check "a ranked winner written for another command: it won by the margin" "another command than zz-report; it won by the margin" "$(cat "$CFW/captures/c0001/meta.tsv")"
+printf '#!/bin/sh\ncat "%s"\n' "$HERE/corpus/inputs/mpstat.txt" > "$CFB/lsblk"; chmod +x "$CFB/lsblk"
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run lsblk >/dev/null 2>&1
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run lsblk >/dev/null 2>&1
+check "a ranked winner written for another command: it won by the margin" "another command than lsblk; it won by the margin" "$(cat "$CFW/captures/c0001/meta.tsv")"
 check "...a reused detection says so, not that it won" "the detection was reused, not ranked" "$(cat "$CFW/captures/c0002/meta.tsv")"
 check "...(it was reused)" "detection	reused" "$(cat "$CFW/captures/c0002/meta.tsv")"
 # --help anywhere is answered on a store newer than this provost
@@ -4683,6 +4703,32 @@ check "a command's own --help is not provost's: still refused (exit 3)" "3" "$(P
 check "...and a plain read still is" "3" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" ls)"
 check "help ALIAS gives the command's help" "usage: provost source" "$(tp help src)"
 check "...delete is rm" "usage: provost rm" "$(tp help delete)"
+fi
+
+if _part extract-readme; then
+# extract/README.md's strategy counts are the tree's (PV-067): they went stale
+# and disagreed with each other, so the README is held to the tree here.
+XR="$HERE/../extract/README.md"; XS="$HERE/../extract/strategies"
+xn=0; xg=0; xd=0; xl=""
+for xdir in "$XS"/*/; do
+    xc="$(find "$xdir" -maxdepth 1 -name '*.sh' -type f | wc -l | tr -d ' ')"
+    (( xc > 0 )) || continue
+    xb="$(basename "$xdir")"; xd=$((xd + 1)); xn=$((xn + xc))
+    [[ "$xb" == delimited || "$xb" == structured ]] && xg=$((xg + xc))
+    xl+="$xb $xc"$'\n'
+done
+check "the tree has strategies to count" "yes" "$( (( xn > 200 && xd > 10 )) && echo yes)"
+check "extract/README.md's table: strategies, category dirs and generic parsers" \
+    "the $xn format-detection strategies, in $xd category dirs ($xg generic format parsers" "$(cat "$XR")"
+xpara="$(awk '/^## Strategy count/ { f = 1; next } /^## / { f = 0 } f' "$XR" | tr '\n' ' ')"
+check "...its Strategy count section: the total" "$xn strategy files" "$xpara"
+xlist="$(sed -e 's/.*wc -l`)://' -e 's/Re-count.*//' <<< "$xpara")"
+check "...the directories it lists add up to the total" "$xn in $xd" \
+    "$(grep -oE '[a-z]+ [0-9]+' <<< "$xlist" | awk '{ s += $2; n++ } END { print s " in " n }')"
+while read -r xb xc; do
+    [[ -n "$xb" ]] || continue
+    check "...$xb: $xc" "yes" "$(grep -qE "(^|[:,]) $xb $xc[,.]" <<< "$xlist" && echo yes)"
+done <<< "$xl"
 fi
 
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then

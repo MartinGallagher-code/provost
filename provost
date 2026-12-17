@@ -230,6 +230,10 @@ _validate_settings () {
     [[ "$PROVOST_AUTO_MULTI" == 0 || "$PROVOST_AUTO_MULTI" == 1 ]] || usage_die "PROVOST_AUTO_MULTI must be 0 or 1 (got '$PROVOST_AUTO_MULTI')."
     [[ "$PROVOST_MODEL" == 0 || "$PROVOST_MODEL" == 1 ]] || usage_die "PROVOST_MODEL must be 0 or 1 (got '$PROVOST_MODEL')."
     [[ "$PROVOST_MODEL_STRICT" == 0 || "$PROVOST_MODEL_STRICT" == 1 ]] || usage_die "PROVOST_MODEL_STRICT must be 0 or 1 (got '$PROVOST_MODEL_STRICT')."
+    # the setting is --strict-model, which turns the model on (PV-067: alone
+    # it left the model off, so it could never fire); a --no-model after it
+    # on the command line still turns the model off
+    [[ "$PROVOST_MODEL_STRICT" == 1 ]] && PROVOST_MODEL=1
     [[ "$PROVOST_LLM" == 0 || "$PROVOST_LLM" == 1 ]] || usage_die "PROVOST_LLM must be 0 or 1 (got '$PROVOST_LLM')."
     [[ "$PROVOST_TEMPLATES" == 0 || "$PROVOST_TEMPLATES" == 1 ]] || usage_die "PROVOST_TEMPLATES must be 0 or 1 (got '$PROVOST_TEMPLATES')."
     if [[ ! "$PROVOST_TEMPLATE_TIMEOUT" =~ ^[0-9]{1,4}$ ]] || (( 10#$PROVOST_TEMPLATE_TIMEOUT < 1 || 10#$PROVOST_TEMPLATE_TIMEOUT > 3600 )); then
@@ -2883,7 +2887,8 @@ _ingest_parse () {
     local metaf="$tmp/meta.txt" strategy="" conf="" cov="" tcons=""
     # Extra strategy dir (deframe et al.): --plugin-dir / $PROVOST_PLUGIN_DIR is
     # forwarded to the engine, which already searches it alongside its own
-    # strategies/ and the ~/.config/provost/strategies user dir.
+    # strategies/ and the ${XDG_CONFIG_HOME:-~/.config}/provost/strategies
+    # user dir.
     local eargs=()
     if [[ -n "${PROVOST_PLUGIN_DIR:-}" ]]; then
         eargs+=(--plugin-dir "$PROVOST_PLUGIN_DIR")
@@ -2892,12 +2897,14 @@ _ingest_parse () {
     # the command it ran (_RUN_CMD, set by cmd_run): it goes to the engine as
     # --command. Detection is still by content; the name ranks what detected:
     # a tool-specific parser written for the command first, one written for
-    # another command only by a clear margin. A name given with --name or a
-    # batch file's NAME may be a command's or only a label, so it goes as
-    # --command-hint: a parser written for it ranks higher, nothing lower (and
-    # it stands in for a relay: `provost run --name netstat cat saved.txt`). A
-    # relay (cat, ssh, a shell ...) is ignored. Piped input with no --name has
-    # no name, and is detected as it always was.
+    # another command only by a clear margin; a command no parser or
+    # hints.tsv row is written for ranks nothing lower (PV-065). A name given
+    # with --name or a batch file's NAME may be a command's or only a label,
+    # so it goes as --command-hint: a parser written for it ranks higher,
+    # nothing lower (and it stands in for a relay: `provost run --name
+    # netstat cat saved.txt`). A relay (cat, ssh, a shell, a launcher such as
+    # srun or mpirun ...) is ignored. Piped input with no --name has no name,
+    # and is detected as it always was.
     # cmd_name / cmd_state / cmd_top / cmd_raw / cmd_fit: the engine's
     # __COMMAND_META__ (the name it used, used|hint|relay, what ranked first
     # with it and without it, and how the winner stands to it).
@@ -3413,10 +3420,14 @@ _ingest_store () {
                     printf 'command_changed\t%s\n' "$(_meta_safe "yes: $cmd_top ranked first; without the name, $cmd_raw would have")"
                 fi
             fi
-            if [[ "$cmd_state" == used && "${cmd_fit:-}" == other ]]; then
-                # a reused detection pinned the strategy: nothing was ranked (PV-066)
+            if [[ "$cmd_state" == used && ( "${cmd_fit:-}" == other || "${cmd_fit:-}" == unranked ) ]]; then
+                # a reused detection pinned the strategy: nothing was ranked
+                # (PV-066); a command no parser is written for ranks nothing
+                # lower, so the winner stood on its content (PV-065)
                 if [[ -n "${detection:-}" ]]; then
                     printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; the detection was reused, not ranked")"
+                elif [[ "$cmd_fit" == unranked ]]; then
+                    printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; none is written for $cmd_name, so nothing ranked it lower")"
                 else
                     printf 'command_fit\t%s\n' "$(_meta_safe "$strategy is a parser written for another command than $cmd_name; it won by the margin")"
                 fi
@@ -4220,7 +4231,9 @@ options:
   --strict-model          --model, and when the layout LM asked for
                           (PROVOST_LAYOUT_LM, or provost-model installed) does
                           not load, fail (exit 4, nothing filed) rather than
-                          let the decision trees label (PROVOST_MODEL_STRICT)
+                          let the decision trees label (PROVOST_MODEL_STRICT;
+                          the model runs only on an input segmenting did not
+                          file, so only there can this fail)
   --no-templates          do not apply a parsing template written for this
                           tool, by hand or by Claude, stored or shipped
                           (--templates: apply one that fits before trusting a
@@ -4230,6 +4243,10 @@ options:
                           extend one that meets new lines): sends the capture
                           to the Anthropic API; needs python3 and an API key
                           (--no-llm: don't, the default, PROVOST_LLM)
+  --context-columns       make each 'key=value' in a '#%' prologue (the
+                          command's own, --manifest's or --env's) a column on
+                          every row (--no-context-columns: don't, the
+                          default, PROVOST_CONTEXT_COLUMNS)
   --units MODE            base: after each column whose unit can be read, a
                           NAME[UNIT] column of the same values in base units
                           (B, B/s, bit, bit/s, s); off: none, the default
@@ -4290,7 +4307,9 @@ options:
   --strict-model          --model, and when the layout LM asked for
                           (PROVOST_LAYOUT_LM, or provost-model installed) does
                           not load, fail (exit 4, nothing filed) rather than
-                          let the decision trees label (PROVOST_MODEL_STRICT)
+                          let the decision trees label (PROVOST_MODEL_STRICT;
+                          the model runs only on an input segmenting did not
+                          file, so only there can this fail)
   --no-templates          do not apply a parsing template written for this
                           tool, by hand or by Claude, stored or shipped
                           (--templates: apply one that fits before trusting a
@@ -4378,8 +4397,9 @@ EOF
             ;;
         source) cat <<'EOF'
 usage: provost source <#N | ID>
-  The original captured input behind dataset row #N, or behind capture ID
-  (c0007, capture-c0007, latest or latest~1), with that capture's details.
+  The original captured input behind dataset row #N (a bare N is row N too,
+  not capture cN), or behind capture ID (c0007, capture-c0007, latest or
+  latest~1), with that capture's details.
   A capture of an input over PROVOST_MAX_INPUT is marked 'truncated: 1': only
   its first parsed_bytes are shown and parsed, and the whole input is kept
   outside git, at raw_artifact. source re-hashes that copy and adds a line,
@@ -4436,7 +4456,8 @@ options:
                           'provost verify' passes on the import.
 the policy (KEY = VALUE lines; '#' starts a comment line):
   key = FILE              the key: its first line, 32 characters or more
-                          (default ~/.config/provost/redact.key; made, at
+                          (default $XDG_CONFIG_HOME/provost/redact.key, else
+                          ~/.config/provost/redact.key; made, at
                           random, when it does not exist; never in the store)
   ipv4 = yes|no           IPv4 addresses (default yes; never 0.0.0.0, 127.x
                           or a netmask, nor part of 1.3.6.1.2.1)
@@ -4504,7 +4525,8 @@ usage: provost diff [NAME] [A [B]] [-- PATH...]
   compared as data); and, in a controlled directory, which files changed. With
   NAME, only that dataset, and the default captures are its own.
   No A: the last two captures; A alone: A against the capture before it.
-  A and B are capture ids: c0007, 7, latest or latest~1.
+  A and B are capture ids: c0007, 7, latest or latest~1 (a bare number is a
+  capture here, not a row: 'provost diff 7' is c0007 against c0006).
   -- PATH...              the full diff of those files between A and B
 EOF
             ;;
@@ -4634,13 +4656,15 @@ EOF
 usage: provost check-manifest [--profile P] [--post] [--strict] [ID|NAME...]
   Check each capture's run manifest -- its '#%' prologue and its annotations
   -- against a profile, and list the required keys each one lacks or leaves
-  empty. No ID: every capture in the store; a dataset NAME: the captures that
-  fed it.
+  empty. No ID: every capture in the store; an ID (c0007, or a bare 7, as
+  'provost diff' reads it; latest, latest~1): that capture; a dataset NAME:
+  the captures that fed it. (A dataset named with digits only is read as one
+  when the store has no capture of that number.)
 options:
   --profile P             the profile: a NAME (default, proposal, or one in
-                          ~/.config/provost/manifests) or a .tsv file
-                          (default: PROVOST_MANIFEST_PROFILE, else the store's
-                          manifest-profile.tsv, else 'default')
+                          ${XDG_CONFIG_HOME:-~/.config}/provost/manifests) or
+                          a .tsv file (default: PROVOST_MANIFEST_PROFILE, else
+                          the store's manifest-profile.tsv, else 'default')
   --post                  check the post-run keys (reviewer, disposition) too
   --strict                exit 1 if any capture is incomplete (default: 0)
 EOF
@@ -6445,8 +6469,20 @@ cmd_check_manifest () {
             for a in "$capdir"/c*; do [[ -d "$a" ]] && basename -- "$a"; done | sort -V)
     else
         local prov; prov="$(_prov_file)"
+        local isid
         for a in "${args[@]}"; do
-            if id="$(_capid_of "$a")" && [[ "$a" =~ ^(capture-)?c[0-9]+$ || "$a" =~ $_LATEST_RE ]]; then
+            # A bare number is capture cN, as diff reads it (PV-067: it was
+            # read as a dataset called "N"). A dataset named with digits
+            # only is still found when the store has no capture cN.
+            isid=0
+            if id="$(_capid_of "$a")"; then
+                isid=1
+                if [[ "$a" =~ ^[0-9]+$ && ! -d "$capdir/$id" && -f "$prov" ]] \
+                   && awk -F'\t' -v n="$a" 'NR > 1 && $2 == n { f = 1; exit } END { exit !f }' "$prov"; then
+                    isid=0
+                fi
+            fi
+            if (( isid )); then
                 [[ -d "$capdir/$id" ]] || die "no such capture in the store: $id (see 'provost log')."
                 ids+=("$id")
             else
@@ -7590,27 +7626,27 @@ _prune_policy () {   # FILE OUT -> OUT: lineno, kind, value, days, last, text
         case "$sel" in
             dataset=\*) kind=dataset; val='*' ;;
             dataset=*) kind=dataset; val="${sel#dataset=}"
-                       _valid_name "$val" || usage_die "policy $f line $ln: '$val' is not a dataset name." ;;
+                       _valid_name "$val" || die "policy $f line $ln: '$val' is not a dataset name." ;;
             tag=*=*) kind=tag; val="${sel#tag=}"
-                     [[ "${val%%=*}" =~ $_MKEY_RE ]] || usage_die "policy $f line $ln: '${val%%=*}' is not a prologue key." ;;
-            *) usage_die "policy $f line $ln: a rule starts with dataset=NAME, dataset=* or tag=KEY=VALUE (got '$sel')." ;;
+                     [[ "${val%%=*}" =~ $_MKEY_RE ]] || die "policy $f line $ln: '${val%%=*}' is not a prologue key." ;;
+            *) die "policy $f line $ln: a rule starts with dataset=NAME, dataset=* or tag=KEY=VALUE (got '$sel')." ;;
         esac
         for w in "${words[@]:1}"; do
             case "$w" in
-                keep-days=*) [[ -z "$days" ]] || usage_die "policy $f line $ln: keep-days twice."
+                keep-days=*) [[ -z "$days" ]] || die "policy $f line $ln: keep-days twice."
                              days="${w#keep-days=}" ;;
-                keep-last=*) [[ -z "$last" ]] || usage_die "policy $f line $ln: keep-last twice."
+                keep-last=*) [[ -z "$last" ]] || die "policy $f line $ln: keep-last twice."
                              last="${w#keep-last=}" ;;
-                *) usage_die "policy $f line $ln: '$w' is not keep-days=N or keep-last=N." ;;
+                *) die "policy $f line $ln: '$w' is not keep-days=N or keep-last=N." ;;
             esac
         done
-        [[ -n "$days$last" ]] || usage_die "policy $f line $ln: a rule needs keep-days=N, keep-last=N or both."
-        [[ -z "$days" || "$days" =~ ^[0-9]{1,6}$ ]] || usage_die "policy $f line $ln: keep-days wants a number of days, got '$days'."
-        [[ -z "$last" || "$last" =~ ^[0-9]{1,9}$ ]] || usage_die "policy $f line $ln: keep-last wants a number of captures, got '$last'."
+        [[ -n "$days$last" ]] || die "policy $f line $ln: a rule needs keep-days=N, keep-last=N or both."
+        [[ -z "$days" || "$days" =~ ^[0-9]{1,6}$ ]] || die "policy $f line $ln: keep-days wants a number of days, got '$days'."
+        [[ -z "$last" || "$last" =~ ^[0-9]{1,9}$ ]] || die "policy $f line $ln: keep-last wants a number of captures, got '$last'."
         text="${words[*]}"
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$ln" "$kind" "$val" "${days:--}" "${last:--}" "$text" >> "$out"
     done < "$f"
-    [[ -s "$out" ]] || usage_die "policy $f has no rules: nothing would ever go (a rule is SELECTOR keep-days=N and/or keep-last=N)."
+    [[ -s "$out" ]] || die "policy $f has no rules: nothing would ever go (a rule is SELECTOR keep-days=N and/or keep-last=N)."
 }
 
 # _prune_decide RULES CAPS TAGS NOW LABEL OUT — OUT: one line per capture
@@ -9269,16 +9305,19 @@ THE COMMAND'S NAME
     command (its name is the command or starts with COMMAND-, or its
     '## Commands:' header lists it; a hints.tsv row whose tool is the
     command likewise) ranks 15 points higher; one written for ANOTHER
-    command ranks 20 points lower, so it wins only by a clear margin.
-    Generic parsers rank as they would anyway. --name and a batch file's
-    NAME may be only a label, so they are a HINT: a parser written for the
-    name ranks higher, nothing lower (with run, only when the command is a
-    relay: 'provost run --name netstat cat saved.txt'). A relay (cat, echo,
-    printf, ssh, a shell, grep, sort ...) names no format and is ignored,
-    as is piped input with no --name. meta.tsv records 'command_name',
+    command ranks 20 points lower, so it wins only by a clear margin; a
+    command no parser and no hints.tsv row is written for ranks nothing
+    lower. Generic parsers rank as they would anyway. --name and a batch
+    file's NAME may be only a label, so they are a HINT: a parser written
+    for the name ranks higher, nothing lower (with run, only when the
+    command is a relay: 'provost run --name netstat cat saved.txt'). A
+    relay (cat, echo, printf, ssh, a shell, grep, sort, a launcher such as
+    srun, mpirun or pdsh ...) names no format and is ignored, as is piped
+    input with no --name. meta.tsv records 'command_name',
     'command_changed' (whether the name changed which parser ranked first:
     'yes: X ranked first; without the name, Y would have') and, when the
-    winner is a parser written for another command, 'command_fit'.
+    winner is a parser written for another command, 'command_fit' (it won
+    by the margin, nothing ranked it lower, or the detection was reused).
     'provost-extract explain --command NAME FILE' shows the ranking.
 
 LINE COVERAGE
@@ -9398,9 +9437,11 @@ LAYOUT MODEL (--model, PROVOST_MODEL=1)
     trees, or trees with why the LM asked for did not load). An LM is
     asked for by PROVOST_LAYOUT_LM, or by installing provost-model (torch
     or not); when it does not load, provost warns once and the trees
-    label, or under --strict-model (PROVOST_MODEL_STRICT=1) it stops with
-    exit 4 and files nothing. Needs python3 (no packages); declines inputs
-    over 600 lines.
+    label, or under --strict-model (PROVOST_MODEL_STRICT=1, which turns the
+    model on too) it stops with exit 4 and files nothing. The model is
+    asked only when segmenting did not file the input: a capture segmenting
+    files never reaches it, so --strict-model cannot fail on one. Needs
+    python3 (no packages); declines inputs over 600 lines.
 
 TEMPLATES (--no-templates, PROVOST_TEMPLATES=0; --llm, PROVOST_LLM=1)
     A template is a parser for one tool's output, written once and applied
@@ -9592,9 +9633,9 @@ RUN MANIFEST
     The profile is --profile / --manifest-profile P, else
     PROVOST_MANIFEST_PROFILE, else the store's own manifest-profile.tsv (a
     profile kept at the store's root, for a store with its own key names),
-    else 'default'. A NAME is looked up in ~/.config/provost/manifests,
-    then in provost's own extract/manifests; anything with a '/' or ending
-    .tsv is a file.
+    else 'default'. A NAME is looked up in
+    ${XDG_CONFIG_HOME:-~/.config}/provost/manifests, then in provost's own
+    extract/manifests; anything with a '/' or ending .tsv is a file.
 
     '#' is the store's: a data column of that name (zypper's repo number, a
     template's row index) is filed as '#_2' (the first '#_K' the dataset
@@ -9819,9 +9860,9 @@ SETTINGS (environment)
                               0 = off, as --no-auto-multi)
     PROVOST_MODEL             1 = try the learned layout model (as --model;
                               needs python3)
-    PROVOST_MODEL_STRICT      1 = an LM asked for that does not load is an
-                              error (exit 4, nothing filed), not the trees
-                              (as --strict-model)
+    PROVOST_MODEL_STRICT      1 = as --strict-model: the model on, and an LM
+                              asked for that does not load is an error (exit
+                              4, nothing filed), not the trees
     PROVOST_LAYOUT_LM         with --model, label with the tiny pretrained LM
                               in this directory, not the trees; unset, the
                               installed provost-model package (pip install
@@ -9889,7 +9930,11 @@ SETTINGS (environment)
                               if its owner cannot be checked (default: 3600)
     TMPDIR                    temp and background spool directories (default:
                               /tmp)
-    XDG_CONFIG_HOME           where 'listen' keeps its file (default ~/.config)
+    XDG_CONFIG_HOME           where provost/ holds your own files (default
+                              ~/.config): listen.sh ('listen'), manifests/
+                              (manifest profiles), strategies/ (your extract
+                              strategies), profiles/ ('stats' threshold
+                              profiles) and redact.key (the redaction key)
     Numeric settings must be whole numbers; anything else is refused (exit 2).
 
 See docs/0001-rename-and-simplification.md for the design.

@@ -5,8 +5,8 @@ The history that used to live here (2026-07 → 2026-09-16, ~100 KB) is in git:
 
 ## Present state (2026-10-23; commands and store format updated 2026-10-28; `batch` and four readers 2026-10-29)
 
-**provost 2.28.1 is everything through 2026-12-15** (`VERSION`, man header,
-the `## 2.28.1` section at the top of CHANGELOG): 2.4.0 (BN-002), the HPC
+**provost 2.29.0 is everything through 2026-12-17** (`VERSION`, man header,
+the `## 2.29.0` section at the top of CHANGELOG): 2.4.0 (BN-002), the HPC
 benchmark outputs (PV-030, below, 2.5.0), the generalisation decision record
 (PV-006, 2.5.1: docs only, see "Next steps" 1e), the two `--llm` gate rules
 (PV-010, 2.5.2, below) and auto-multi's retuned guards (PV-013, Next steps 1f;
@@ -47,7 +47,8 @@ steps 1x; 2.27.0); a small capture filed in a fraction of the time, by one
 ceiling scan and a dataset's own strategy tried first (QD-056, Next steps
 1y; 2.28.0); a contributor licence agreement, `CLA.md`, with
 `CONTRIBUTING.md` and a pull request template (PV-047; 2.28.1, docs
-only). 2.4.0 added `provost
+only); nineteen fixes found by running 2.28.1 for the provost book (PV-049
+to PV-067, Next steps 1z; 2.29.0). 2.4.0 added `provost
 verify` and input hashes (PV-026), the run manifest (PV-020) and the
 2026-11-04 to 2026-11-09 fixes to 2.3.0. **From 2.4.0 on every change moves
 the version** (`CLAUDE.md`, "Every change moves the version";
@@ -373,6 +374,41 @@ Suites (all CI-enforced):
 `tests/corpus/run.sh --coverage` takes about 11 minutes.
 
 ## Next steps
+
+1z. **2026-12-17: nineteen fixes from the book's run of 2.28.1** (PV-049 to
+    PV-067; 2.29.0, one pull request). The CHANGELOG section lists each, its
+    files and its smoke part. Where to look first:
+    - **Store safety.** `_control_refuse` (control on the home directory,
+      `/`, an ancestor of home, or the global store), `_snapshot_files`'
+      key-file exclusions, `_replace_file` (every temp-file rewrite keeps
+      the original's mode; it must stay a plain `mv TMP DEST`, which the
+      fault-injection stand-ins in parts `rm-capture` and `lifecycle`
+      match), `_require_workspace` / `_no_store_die` for read-only verbs.
+    - **Manifests.** `_manifest_precheck` refuses a `run --strict-manifest`
+      before the command starts; `_manifest_apply ... KEEP` sets `_CAP_HOLD`,
+      which `_ingest_parse` honours by holding the output in `unsorted`.
+    - **Records.** meta.tsv `held` (why a capture was held), `removed_datasets`
+      (rm, with or without `--purge`), `.git/provost-restored` (which capture
+      `restore`/`prev`/`next` brought up), the registry's released rows
+      (`uncontrol`, `uncontrol --forget`).
+    - **Engine.** `_cmd_resolve` (a command no parser is written for ranks
+      nothing lower; fit `unranked` in `__COMMAND_META__`), `_CMD_RELAYS`
+      gains the HPC launchers, `crange` in `_ctype.awk`, kv-report's banner
+      sections. Seven corpus goldens changed with it (CHANGELOG lists them).
+    - **analyze.** `--id-columns`, threshold parsing (now strict: a
+      non-numeric value or a stray `)` is an error), `--max-group-unique`.
+    - **Open, for the owner** (each ticket's "Decision for you"): the exit
+      status of a bad prune policy (now 1); whether `run --strict-manifest`
+      refusing before the run is right for commands that print their own
+      `#%` keys (the workaround is to pipe); a relative `raw_artifact`
+      (PV-061 item 6, not done); `analyze/profiles/.keep` and its pyproject
+      entry, unused now that profiles default to XDG; `--kinds` does not
+      skip work (every analysis still runs); melt's `n` column is not yet
+      passed to stats as an identifier.
+    - **This container** fails two smoke checks on main too: "an old git is
+      refused for PROVOST_SIGN=ssh" (no `ssh-keygen`) and "...its files are
+      read-only" (the suite runs as root). CI runs neither as root nor
+      without ssh-keygen.
 
 1y. **2026-11-18: a small capture's fixed cost** (QD-056, quarterdeck's
     ticket; 2.28.0). quarterdeck's one-host `qd run -- ls` spent almost all

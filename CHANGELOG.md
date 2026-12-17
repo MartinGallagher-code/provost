@@ -1,5 +1,161 @@
 # provost — Changelog
 
+## 2.29.0 — 2026-12-17 — nineteen fixes from the book's run of 2.28.1: store safety, bookkeeping, stats, the engine, the terminal and the docs (PV-049–PV-067)
+
+`VERSION` 2.28.1 → 2.29.0, and the `man/provost.1` header. Minor: new
+options (`uncontrol --forget`, `search -E`, `--plugin-dir=DIR`, `stats`'
+identifier columns) and fixes. Every fault here was found by running 2.28.1
+while writing the provost book, and each has its own ticket.
+
+**Changes in behaviour** a script may notice:
+
+- A malformed `prune` policy file exits **1**, as a malformed manifest
+  profile or redaction policy does, not 2; 2 stays the status of a wrong
+  command line (PV-067). `man/provost.1`'s EXIT STATUS says so.
+- `check-manifest N` reads a bare number as capture cN, as `diff` does; a
+  dataset named with digits only is still found when the store has no cN
+  (PV-067).
+- `PROVOST_MODEL_STRICT=1` alone turns the layout model on, as
+  `--strict-model` does (PV-067).
+- `run --strict-manifest` checks the keys `--manifest` and `--env` give
+  before it starts the command, and refuses the run when one is missing
+  (PV-060). A key the command prints in its own `#%` prologue is seen only
+  once it has run: pipe it in instead (`CMD | provost --strict-manifest`).
+- `uncontrol` keeps the directory in `provost instances`, as released;
+  `uncontrol --forget` drops it (PV-062).
+- `rm --no-purge` rewrites the captures' records as `--purge` does, and
+  `log` shows an emptied capture as `(removed)` (PV-061).
+- A `--command` that no parser and no `hints.tsv` row is written for ranks
+  nothing lower: the content's own winner stands (PV-065).
+
+### Store safety
+
+- **`control` refuses the home directory** (PV-049), `/`, a directory that
+  holds the home directory, and one whose `.provost` is the global store
+  (exit 2, nothing written). A controlled directory's file snapshot never
+  keeps anything under `.ssh/` or `.gnupg/`, the redaction key or the
+  signing key, and says how many it left out. `provost`, `docs/usage.md`,
+  `man/provost.1`; smoke part `control`.
+- **`VERSION` is read through a symlink** (PV-050): provost on PATH as a
+  symlink reported `0.0.0-unknown` and wrote it into new stores and
+  archives. Smoke part `symlink`.
+- **A group-shared store stays readable** (PV-051): every rewrite of a
+  store file through a temporary file (`_replace_file`) keeps the
+  original's mode. Smoke part `group-modes`.
+- **Read-only commands no longer make a store** (PV-057): `restore`,
+  `prev`, `next`, `rm`, `annotate`, `files`, `search`, `diff` and `source`
+  say `no store at PATH` and exit 1. Smoke part `no-store`.
+- **`--strict-manifest` never discards output** (PV-060): output whose
+  manifest lacks a key once the command has run, or piped output, is held
+  in `unsorted` with the reason (meta.tsv `held`), exit 1; a FILE is
+  refused before it is read. `--no-strict-manifest` under
+  `PROVOST_MANIFEST_STRICT=1` still checks, as a warning. A profile's
+  description and env columns are optional, and the message says so.
+  `provost`, `docs/usage.md`, `man/provost.1`,
+  `extract/manifests/default.tsv`; smoke part `manifest`.
+
+### Bookkeeping
+
+- **`prev` and `next` step through every capture of a batch** (PV-054):
+  `restore` keeps the id it brought up in `.git/provost-restored`. Smoke
+  part `step-batch`.
+- **A held capture says why** (PV-056): meta.tsv's new `held` key, shown by
+  `triage` and `show unsorted` in a last column; a capture no strategy
+  matched records strategy `none`, not `0` (the engine's meta is read with
+  a unit separator). The held message is a warning; a held capture still
+  exits 0. `docs/store-format.md`; smoke part `held`.
+- **The store's own records** (PV-061): `import` counts datasets, not their
+  column types; `rm` of a dataset rewrites `dataset_coverage` and
+  `dataset_consistency` too; `archive verify` checks each capture's ts,
+  dataset and input hash against the bundle's meta.tsv; a disposal names
+  the directory its kept copy is really in; a migration's commit names the
+  steps that ran and the datasets they rewrote. Smoke part `bookkeeping`.
+- **Released and named controlled stores** (PV-062): `instances` shows
+  yes, released or gone; a store named by `PROVOST_WORKSPACE` that is a
+  controlled directory's `.provost` keeps its run files; the context
+  manifest hashes files up to `PROVOST_FILES_MAX_SIZE` (never below
+  1 MiB). Smoke part `controlled-records`.
+
+### Capture and export
+
+- **Launchers** (PV-053): `run` names a job step's dataset after its tool,
+  looking through `srun`, `salloc`, `mpirun`, `mpiexec` and `orterun` and
+  their value-taking options; the engine treats them, `pdsh`, `clush` and
+  GNU `parallel` as relays. `provost`, `extract/lib/_discovery.sh`; smoke
+  part `launchers`, `extract/tests/test_command.sh`.
+- **A redacted export keeps meta.tsv's own record** (PV-052):
+  `lib/provost_pseudo.awk` pseudonymises provost's own keys and scrubs only
+  the values that can hold a user's text. Smoke part `export-meta`.
+- **`batch`** (PV-055) refuses, by name and before filing anything, an
+  input that cannot be read; an input of nothing but `#%` lines is empty.
+  The help and `docs/usage.md` say what happens to an oversized input.
+  Smoke part `batch-inputs`.
+
+### diff, search and stats
+
+- **`diff` skips provost's `n` wherever it sits** (PV-063), so
+  `--context-columns` datasets no longer show every row changed.
+- **`search`** (PV-064): a bad pattern shows git's message and exits 2;
+  `-E` takes an extended regular expression; dataset names narrow
+  `--output` too, and an unknown one is an error. Smoke part `diff-search`.
+- **`stats` reads `#`, `capture` and context columns as identifiers**
+  (PV-058): a sorted row id no longer makes a dataset a time series; a
+  failed or unreadable threshold is always shown and exits 1; min and max
+  print at full precision. **The analyze engine's options do what they
+  say** (PV-059): `--max-group-unique` takes effect, repeated thresholds
+  are ANDed as documented, threshold column names may hold brackets and
+  spaces, item numbers stay the same under `--kinds`, `--tags` and
+  `--good`, `--column-types` takes `/dev/null`, and saved profiles go
+  under `${XDG_CONFIG_HOME:-~/.config}/provost/profiles`. `analyze/`,
+  new `analyze/tests/test_stats_conclusions.sh` and
+  `test_options_as_documented.sh`; smoke part `stats-engine`;
+  `docs/usage.md` has a Statistics section.
+
+### The extract engine (PV-065)
+
+- `equals` trims a key's padding before inner spaces become `_`
+  (`key      = 1` is `key`), and keeps a real leading `_` (`_CMDLINE`).
+- A report sectioned by two or more `== NAME ==` banners keeps each name in
+  a `section` column (`kv-report`, ranked 83); one banner is still dropped.
+- A range such as iperf3's `0.00-1.00` is typed as text, not a version.
+- `provost-extract explain` on empty input says so and exits 1, and exits 0
+  whenever it reports.
+- A `--command` no parser or hints row is written for ranks nothing lower;
+  the engine's `__COMMAND_META__` fit is then `unranked`, and meta.tsv's
+  `command_fit` says nothing ranked the winner lower.
+- Files: `extract/strategies/delimited/equals.sh`, `help-columns.sh`,
+  `extract/strategies/structured/kv-report.sh`, `extract/lib/_helpers.sh`,
+  `_ctype.awk`, `_discovery.sh`, `extract/provost-extract`; new
+  `extract/tests/test_engine_faults.sh` and samples and goldens for
+  `equals` and `kv-report`. Seven corpus goldens change, each reviewed:
+  apptainer-inspect, conntrack-count, cupsctl, journalctl-cmdline-field,
+  nomad-alloc-status, num-kv-hex-config, printenv-equals-in-value.
+
+### The terminal (PV-066)
+
+`NO_COLOR` turns colour off; `PROVOST_QUIET=1` drops the `ls`, `log` and
+`instances` headings; `log` widens its columns to the longest value; the
+capture watchdog's kill no longer prints bash's `Killed` notice;
+`--plugin-dir=DIR` works; a layout model that was not tried says so;
+`command_fit` says when the detection was reused; `--help` and `help ALIAS`
+(`help src`, `find`, `delete`, `drop`) answer on a store newer than this
+provost. Smoke part `terminal`.
+
+### Help, man page and docs (PV-067)
+
+`run --help` lists `--context-columns`; `XDG_CONFIG_HOME` is described as
+where all your own files live (listen, manifest profiles, strategies, stats
+profiles, the redaction key); `--min-confidence` is 0–101 everywhere;
+templates are said to be tried only for coverage and consistency holds;
+`--strict-model` is said to be unable to fail when segmenting files the
+input; `source` and `diff` say what a bare number means;
+`docs/store-format.md` no longer says a disposed capture can be sourced;
+`docs/offline-install.md` and the SBOM list `column`, `ssh-keygen`, `gpg`
+and `openssl`; `extract/README.md`'s counts are the tree's (274 strategies
+in 16 directories), and smoke part `extract-readme` keeps them so;
+`completions/provost.bash` offers every capture option `run --help` lists,
+and `uncontrol --forget`, and no longer says an installer puts it in place.
+
 ## 2.28.1 — 2026-12-15 — a contributor licence agreement (PV-047)
 
 `VERSION` 2.28.0 → 2.28.1, and the `man/provost.1` header. Patch: docs

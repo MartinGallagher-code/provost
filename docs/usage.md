@@ -98,14 +98,20 @@ recognised the output (`provost-extract --command NAME`):
   the hint is used only when the command is a relay
   (`provost run --name netstat cat saved.txt`).
 - A command that only relays another's output or prints given text — `cat`,
-  `echo`, `printf`, `ssh`, a shell, `grep`, `sort`, … — names no format and is ignored. Piped input with no
-  `--name` is detected by its content alone, as before.
+  `echo`, `printf`, `ssh`, a shell, `grep`, `sort`, a launcher such as `srun`,
+  `mpirun`, `mpiexec`, `pdsh`, `clush` or GNU `parallel`, … — names no format
+  and is ignored. Piped input with no `--name` is detected by its content
+  alone, as before.
+- A command that no parser and no `hints.tsv` row is written for
+  (`provost run mytool`) ranks nothing lower: the content's own winner stands.
 
 `meta.tsv` records `command_name` (with a note when it was a hint or a relay),
 `command_changed` — whether the name changed which parser ranked first
 (`yes: aligned-columns ranked first; without the name, pkg-config would have`)
-— and `command_fit` when the winner is a parser written for another command
-that won by the margin. `provost-extract explain --command NAME FILE` shows the
+— and `command_fit` when the winner is a parser written for another command:
+whether it won by the margin, nothing ranked it lower (no parser is written
+for the command), or the detection was reused from an earlier capture of the
+same command. `provost-extract explain --command NAME FILE` shows the
 ranking with the name.
 
 Capture flags (for `run` and inject):
@@ -574,6 +580,7 @@ it but the pseudonyms and its id leaves. In the copy:
 | `PROVOST_RECONCILE_OVERLAP` | % column overlap needed to merge a changed schema into a dataset instead of splitting `NAME.v2` | `60` |
 | `PROVOST_QUIET` | `1` suppresses progress/ok messages, and the headings `log`, `ls` and `instances` print on stderr (same as `--silent`); warnings and errors still show | `0` |
 | `NO_COLOR` | any value but empty: no colour, even on a terminal ([no-color.org](https://no-color.org)) | unset |
+| `XDG_CONFIG_HOME` | where your own files live, under `provost/`: `listen.sh` (`listen`), `manifests/` (manifest profiles), `strategies/` (your extract strategies), `profiles/` (`stats` threshold profiles) and `redact.key` (the redaction key, the policy's default `key`) | `~/.config` |
 | `PROVOST_REDACT` | `0` = store inputs as they come, secrets and all (same as `--no-redact`) | `1` |
 
 Numeric settings must be whole numbers; anything else is rejected at startup.
@@ -942,7 +949,7 @@ $ provost check-manifest --post --strict c0001          # exit 1 if any is incom
   them beside the capture (`captures/ID/annotations.txt`, its own commit).
 - The profile: `--profile`/`--manifest-profile`, else
   `PROVOST_MANIFEST_PROFILE`, else the store's own `manifest-profile.tsv`,
-  else `default`. A NAME is looked up in `~/.config/provost/manifests`, then
+  else `default`. A NAME is looked up in `${XDG_CONFIG_HOME:-~/.config}/provost/manifests`, then
   in provost's `extract/manifests`.
 
 ## Environment capture (`--env`)
