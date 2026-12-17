@@ -8,7 +8,7 @@
 ## Compares summary statistics across multiple CSV/TSV files, producing
 ## side-by-side tables and rankings.
 ##
-## Reads:  compare_files forced_delim AWK_ISMISSING
+## Reads:  compare_files forced_delim AWK_ISMISSING AWK_FULLNUM
 ## Writes: cleanup_files
 ##         ITEM_TITLES ITEM_BODIES ITEM_TAGS ITEM_KINDS (via add_item)
 ################################################################################
@@ -19,7 +19,8 @@ _compare_extract_stats () {
     local file="$1"
     local file_delim="$2"
 
-    awk -F"$file_delim" "$AWK_ISMISSING"'
+    # Min and max at their full value, as the main report gives them (PV-058).
+    awk -F"$file_delim" "$AWK_ISMISSING$AWK_FULLNUM"'
     function trim(s){ gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     function isnum(x){ return (x ~ /^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) }
     NR==1{
@@ -41,8 +42,8 @@ _compare_extract_stats () {
             delta_n=delta/n1
             wm2[i]+=delta*delta_n*(n1-1)
             wm[i]+=delta_n
-            if(n1==1||vn<mn[i]) mn[i]=vn
-            if(n1==1||vn>mx[i]) mx[i]=vn
+            if(n1==1||vn<mn[i]) { mn[i]=vn; mnt[i]=v }
+            if(n1==1||vn>mx[i]) { mx[i]=vn; mxt[i]=v }
             # Store values for median (up to 50K)
             if(num[i]<=50000) { vals[i,num[i]]=vn }
         }
@@ -73,7 +74,7 @@ _compare_extract_stats () {
             }
             if(n%2==1) median=vals[i,mid]
             else median=(vals[i,mid]+vals[i,mid+1])/2
-            printf "%s\t%.6f\t%.6f\t%g\t%g\t%.6f\t%.2f\n", col[i], mean, std, mn[i], mx[i], median, cv
+            printf "%s\t%.6f\t%.6f\t%s\t%s\t%.6f\t%.2f\n", col[i], mean, std, fullnum(mnt[i]), fullnum(mxt[i]), median, cv
         }
     }
     ' "$file"

@@ -2772,6 +2772,60 @@ check "help advanced has a COLUMN TYPES section" "COLUMN TYPES" "$("$PROVOST" he
 check "store --help says it checks them" "datasets/types/NAME.tsv" "$("$PROVOST" store --help)"
 fi
 
+if _part stats-engine; then
+# provost stats and the analyze engine (PV-058, PV-059): provost's own
+# columns ('#', capture, context columns) are identifiers, not data, so a
+# sorted '#' no longer makes every dataset a time series; a failed threshold
+# is shown at the default level; --save writes under the user's config
+# directory, never into provost's install tree.
+echo "== stats engine (PV-058, PV-059) =="
+SEWS="$(mktemp -d)/.stats"; SED="$(mktemp -d)"
+sep () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" "$PROVOST" "$@" 2>&1; }
+sepo () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" "$PROVOST" "$@" 2>/dev/null; }
+serc () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" rc_of "$PROVOST" "$@"; }
+printf 'v,w\n3,7\n1,9\n4,2\n' | sep --name pair >/dev/null
+printf 'v,w\n8,1\n5,6\n2,4\n' | sep --name pair >/dev/null
+check "two captures feed one dataset" "c0001 c0002" "$(tail -n +2 "$SEWS/datasets/pair.tsv" | cut -f2 | sort -u | tr '\n' ' ')"
+se_items="$(sepo stats pair --list-items)"
+check "stats: no item of its own for # or capture" "<0>" "<$(grep -cE ': (#|capture)$' <<< "$se_items" || true)>"
+check "...the data columns still get theirs" "Summary stats: v" "$se_items"
+se_all="$(sepo stats pair --all)"
+check "...# is listed as an identifier" "#: identifier (not analysed)" "$se_all"
+check "...and so is capture" "capture: identifier (not analysed)" "$se_all"
+check_not "...# is in no correlation" "#	" "$(sepo stats pair --kinds corr_matrix)"
+check_not "a sorted # does not make a time series" "Time series" "$se_all"
+check_not "...so no trend is promoted to the default report" "Trend:" "$(sepo stats pair)"
+check_not "...nor monotonicity" "Monotonicity:" "$(sepo stats pair)"
+printf '#%% host=web01 rack=r1\nv,w\n1,2\n3,4\n' | sep --name ctx --context-columns >/dev/null
+printf '#%% host=web02 rack=r2\nv,w\n5,6\n7,8\n' | sep --name ctx --context-columns >/dev/null
+check "a context column is an identifier too" "host: identifier (not analysed)" "$(sepo stats ctx --kinds col_types)"
+check "...each of them" "rack: identifier (not analysed)" "$(sepo stats ctx --kinds col_types)"
+printf 'day,load\n2026-11-01,3\n2026-11-02,5\n2026-11-03,4\n' | sep --name days >/dev/null
+check "a datetime column in time order does make a time series" "Time series: yes (day, recorded as datetime, is in time order)" "$(sepo stats days)"
+check "a failed threshold is shown at the default level" "Threshold check FAILED: v>100" "$(sepo stats pair --threshold 'v>100')"
+check "...with the column, the condition and the value" "v: min 1 is not > 100" "$(sepo stats pair --threshold 'v>100')"
+check "...exit 1" "1" "$(serc stats pair --threshold 'v>100')"
+check "an unknown column in a threshold is shown too" "Column 'nosuch' not found" "$(sepo stats pair --threshold 'nosuch>1' --kinds summary)"
+check "...exit 1" "1" "$(serc stats pair --threshold 'nosuch>1')"
+check "a passing threshold exits 0" "0" "$(serc stats pair --threshold 'v>0')"
+# --save: under $XDG_CONFIG_HOME/provost/profiles, the install tree untouched
+se_inst="$(cd "$HERE/.." && pwd)"
+se_before="$(ls -A "$se_inst/analyze/profiles" 2>/dev/null)"
+touch "$SED/marker"
+se_save="$(sep stats pair --save mine)"
+check "stats --save writes under XDG config" "$SED/xdg/provost/profiles/mine.profile" "$(ls "$SED/xdg/provost/profiles/"*.profile 2>&1)"
+check "...and says where" "Saved profile 'mine' to $SED/xdg/provost/profiles" "$se_save"
+check "...leaving the install tree's profiles as they were" "<$se_before>" "<$(ls -A "$se_inst/analyze/profiles" 2>/dev/null)>"
+check "...and nothing in the install tree changed" "<>" "<$(find "$se_inst/analyze" "$se_inst/provost" -newer "$SED/marker" -print 2>/dev/null)>"
+check "...--profile reads it back" "1. [GOOD] Dataset overview" "$(sepo stats pair --profile mine)"
+env -u XDG_CONFIG_HOME HOME="$SED/home" PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 "$PROVOST" stats pair --save home >/dev/null 2>&1 || true
+check "...with no XDG_CONFIG_HOME, under ~/.config/provost/profiles" "$SED/home/.config/provost/profiles/home.profile" "$(ls "$SED/home/.config/provost/profiles/"*.profile 2>&1)"
+sep stats pair --profile-dir "$SED/own" --save own >/dev/null
+check "...--profile-dir still wins" "$SED/own/own.profile" "$(ls "$SED/own/"*.profile 2>&1)"
+check "stats --help says where profiles go" "provost/profiles" "$("$PROVOST" stats --help)"
+check "...and names --profile-dir" "--profile-dir" "$("$PROVOST" stats --help)"
+fi
+
 if _part verify; then
 # verify (PV-026): input hashes at capture, and 'provost verify'.
 VWS="$(mktemp -d)/.verify"

@@ -413,7 +413,17 @@ does not, 2 when it cannot be tried. See \fBTEMPLATES\fR and
 Statistics on a dataset (\fB--all\fR for every analysis). The column types
 recorded at capture say which columns are numeric (\fBinteger\fR and
 \fBdecimal\fR) and which categorical; a \fBmixed\fR column, and every
-column of a dataset with none recorded, is guessed.
+column of a dataset with none recorded, is guessed. provost's own columns
+(\fB#\fR, the capture column and context columns) are identifiers, listed
+but never analysed (\fB--id-columns\fR \fIlist\fR adds more); the rows are a
+time series only when a datetime or time-named column, or the one
+\fB--time-column\fR names, is in time order (\fB--timeseries\fR says so
+outright). \fB--threshold\fR \fIspec\fR may be repeated (every one must
+pass); one that fails, or cannot be read, is always shown, and the exit
+status is 1. Item numbers stay the same whatever \fB--kinds\fR or
+\fB--tags\fR leave out. \fB--save\fR and \fB--profile\fR keep profiles in
+\fI${XDG_CONFIG_HOME:-~/.config}/provost/profiles\fR (\fB--profile-dir\fR
+for another directory). Min and max print at full precision.
 .TP
 .B triage
 Show the low-confidence / unmatched bucket, raw input decoded to text

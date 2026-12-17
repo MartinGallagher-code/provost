@@ -97,8 +97,6 @@ run_group_summaries () {
     if [[ ${#NUM_COL_INDEXES[@]} -eq 0 ]]; then
         return
     fi
-    # ENV-126: skip per-group awks when group_summary kind is filtered out.
-    _will_keep_kind group_summary || return 0
 
     for ((i=1; i<=COL_COUNT; i++)); do
         if [[ "${COL_TYPE[$((i-1))]}" != "categorical" ]]; then
@@ -196,8 +194,6 @@ run_group_summaries () {
 }
 
 run_cramers_v () {
-    # ENV-126: skip the N² categorical-pair awk when cramers_v isn't kept.
-    _will_keep_kind cramers_v || return 0
     CAT_COL_INDEXES=()
     CAT_COL_NAMES=()
     for ((i=1; i<=COL_COUNT; i++)); do

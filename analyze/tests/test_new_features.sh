@@ -218,11 +218,14 @@ test_summary_json () {
 ########################################
 
 test_timeseries_auto_detect () {
-    # trees.csv has Index column that is perfectly sorted ascending
+    # trees.csv's Index column is perfectly sorted ascending, but a sorted
+    # column alone is not a time index (PV-058: a row id is sorted too), so
+    # nothing is promoted; a column whose type or name says time is needed.
     local output
     output=$(run_mda --tags GOOD "$SAMPLES_DIR/trees.csv" 2>/dev/null)
-    assert_contains "$output" "Trend: Index" "auto-detect should promote monotonic column's trend to GOOD"
-    assert_contains "$output" "Monotonicity: Index" "auto-detect should promote monotonic column's monotonicity to GOOD"
+    assert_not_contains "$output" "Trend: Index" "a sorted Index alone must not promote its trend to GOOD"
+    assert_not_contains "$output" "Monotonicity: Index" "a sorted Index alone must not promote its monotonicity to GOOD"
+    assert_not_contains "$output" "Time series: yes" "a sorted Index alone must not make a time series"
 }
 
 test_timeseries_flag () {

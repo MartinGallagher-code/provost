@@ -4640,6 +4640,18 @@ usage: provost stats NAME [analyze-args...]
   which categorical, in place of the analyze engine's guess; a mixed
   column, and every column of a dataset with none recorded, is guessed.
   --numeric-columns and --categorical-columns still win.
+  provost's own columns -- '#', capture, and any context column
+  (--context-columns) -- are identifiers, not measurements: listed, never
+  analysed (--id-columns LIST adds more). The rows count as a time series
+  only when a datetime column, or one named by --time-column, is in time
+  order; --timeseries says so outright.
+  --threshold SPEC (e.g. 'time(ms)<500'): every one given must pass; one
+  that fails, or cannot be read, is always shown, and the exit status is 1.
+  An item keeps its number whatever --kinds or --tags leave out.
+  --save NAME / --profile NAME keep and reuse a list of item numbers in
+  ${XDG_CONFIG_HOME:-~/.config}/provost/profiles (--profile-dir DIR for
+  another directory). Every other option goes to the analyze engine:
+  'provost stats NAME --help' lists them.
 EOF
             ;;
         triage) echo "usage: provost triage    show the held-back bucket (unmatched, low-confidence, failed quality gate), raw input decoded, and why each was held" ;;
@@ -6470,9 +6482,62 @@ cmd_stats () {
     # --column-types of the caller's own win.
     local -a ty=()
     [[ -f "$(_types_file "$name")" ]] && ty=(--column-types "$(_types_file "$name")")
+    # provost's own columns are identifiers, not measurements (PV-058): the
+    # row id '#', the capture column (column 2, `capture` or `_capture` ...
+    # when a data column took the name), and each context column
+    # (--context-columns). Read as data, '#' made every dataset "a strongly
+    # increasing, perfectly sorted" column and so a time series. A context
+    # column is the one each capture's meta.tsv names in `context_columns`;
+    # a name that is a context column in one capture and a data column in
+    # another (its rows from a capture that did not name it have values) is
+    # left as data, since it is both. Pass 1 collects the dataset's capture
+    # ids; pass 2 reads their meta.tsv and checks those rows.
+    local ids
+    ids="$(CAPDIR="$(_cap_dir)" awk -F'\t' '
+        FNR == 1 { pass++ }
+        pass == 1 && FNR == 1 {
+            if ($1 != "#") exit
+            ids = "#"; cc = 0
+            if (NF >= 2 && $2 ~ /^_*capture$/) { cc = 2; ids = ids "," $2 }
+            for (i = 1; i <= NF; i++) { H[i] = $i; col[$i] = i }
+            nh = NF; next
+        }
+        pass == 1 { if (cc && $cc != "" && !($cc in seen)) { seen[$cc] = 1; cap[++ncap] = $cc }; next }
+        pass == 2 && FNR == 1 {
+            if (!cc) exit
+            for (k = 1; k <= ncap; k++) {
+                id = cap[k]
+                if (id !~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/ || id ~ /[.][.]/) continue
+                mf = ENVIRON["CAPDIR"] "/" id "/meta.tsv"
+                while ((getline line < mf) > 0) {
+                    if (substr(line, 1, 16) != "context_columns\t") continue
+                    m = split(substr(line, 17), P, ",")
+                    for (j = 1; j <= m; j++) {
+                        e = index(P[j], "="); c = substr(P[j], e + 1)
+                        if (e && (c in col) && col[c] > cc) { ctx[id, c] = 1; cand[c] = 1; ncand++ }
+                    }
+                }
+                close(mf)
+            }
+            if (!ncand) exit
+            next
+        }
+        pass == 2 { for (c in cand) if (!(c in mixed) && $(col[c]) != "" && !(($cc, c) in ctx)) mixed[c] = 1 }
+        END {
+            if (ids == "") exit
+            for (i = 1; i <= nh; i++) if ((H[i] in cand) && !(H[i] in mixed)) ids = ids "," H[i]
+            print ids
+        }' "$f" "$f")" || ids=""
+    local -a idc=()
+    [[ -n "$ids" ]] && idc=(--id-columns "$ids")
+    # Saved profiles (--save NAME, --profile NAME) live in the user's config
+    # directory, never in provost's install tree, which may be read-only or
+    # shared (PV-059); a --profile-dir of the caller's own comes later and wins.
+    local pdir="${XDG_CONFIG_HOME:-${HOME:-}/.config}/provost/profiles"
     # Datasets are TSV; suppress the gawk-preference banner. Extra args pass
     # straight through (e.g. --all, a numbered analysis list, --format json).
-    PROVOST_ANALYZE_SUPPRESS_AWK_WARNING=1 _run_engine "$analyze" "$f" ${ty[@]+"${ty[@]}"} "$@"
+    PROVOST_ANALYZE_SUPPRESS_AWK_WARNING=1 _run_engine "$analyze" "$f" ${ty[@]+"${ty[@]}"} \
+        ${idc[@]+"${idc[@]}"} --profile-dir "$pdir" "$@"
 }
 
 # ---------------------------------------------------------------------------

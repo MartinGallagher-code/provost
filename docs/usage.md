@@ -702,6 +702,46 @@ Until then `ls -l` shows `-`, `show --types` says so, and `stats` and
 `load_df` guess as they always did. `provost store check` validates every
 record against [the spec](store-format.md#column-types).
 
+## Statistics (`provost stats`)
+
+`provost stats NAME` runs the analyze engine over a dataset; every option it
+does not know itself goes to the engine (`provost stats NAME --help` lists
+them).
+
+- **provost's own columns are identifiers, not measurements.** `#`, the
+  capture column and any context column added with `--context-columns` are
+  listed but never analysed: no distribution, trend, correlation or
+  time-series finding comes from them. `--id-columns LIST` (comma-separated,
+  may be repeated) marks more columns as identifiers.
+- **A time series** is found only when a column recorded as a datetime, or
+  one named like a time (`timestamp`, `date`, `created_at`, ...), is in time
+  order, or when `--time-column NAME` names the column; `--timeseries` says
+  the rows are one outright. Sorted numbers alone, such as a row counter, do
+  not count. The overview says why, e.g. `Time series: yes (day, recorded
+  as datetime, is in time order)`.
+- **`--threshold SPEC`** (e.g. `'time(ms)<500'`, `'rate (1/s) >= 3'`): the
+  column name may hold round brackets and spaces; brackets at the start or
+  after `AND`/`OR` group conditions. The value must be a number. Repeated,
+  every one must pass (they combine with AND). A threshold that fails, or
+  cannot be read, is always shown, whatever `--kinds`, `--tags`, `--good` or
+  `--top-n` select, with the column, the condition and the value that broke
+  it (`v: min 1 is not > 100`), and the exit status is 1.
+- **Item numbers are stable.** An item keeps its number whatever `--kinds`,
+  `--tags` or `--good` leave out, so the numbers from one run work in an
+  analysis list, `--save` or `--profile` in another.
+- **Profiles.** `--save P` keeps the item numbers being shown as profile P,
+  in `${XDG_CONFIG_HOME:-~/.config}/provost/profiles` (never in provost's
+  install directory); `--profile P` shows them again; `--profile-dir DIR`
+  keeps profiles elsewhere.
+- **Groups.** `--max-group-unique N` (default 10; also
+  `--categorical-unique-max`): a text column with more distinct values than
+  this is not used for grouping. `--max-groups N` (default 5): how many
+  groups each group summary shows, the largest first.
+- **Min and max** print at full precision (`1234567890123`, not
+  `1.23457e+12`), in the table and under `--compare`.
+- `--column-types FILE` takes any readable file, `/dev/null` and process
+  substitution included.
+
 ## Units
 
 **Where a unit lives.** By default provost leaves a unit where the tool

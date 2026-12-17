@@ -19,8 +19,9 @@
 
 # --- Constants (owner: provost-analyze) ---
 # MAX_CORR_COLS=8              # int: max columns in correlation matrix
-# MAX_GROUP_UNIQUE=12          # int: max unique values for grouping
-# MAX_GROUPS=5                 # int: max groups displayed
+# MAX_GROUP_UNIQUE=10          # int: max unique values for grouping (--max-group-unique,
+#                              #      --categorical-unique-max, CATEGORICAL_UNIQUE_MAX)
+# MAX_GROUPS=5                 # int: max groups shown per group summary
 # MAX_GROUP_NUM_COLS=4         # int: max numeric columns for group summary
 # SPARK_SAMPLES=24             # int: sparkline sample size
 
@@ -29,7 +30,8 @@
 # analysis_list=""             # string: comma-delimited analysis numbers
 # profile_name=""              # string: loaded profile name
 # save_name=""                 # string: save profile name
-# profile_dir=""               # string: profile directory path
+# profile_dir=""               # string: profile directory path (default
+#                              #   $XDG_CONFIG_HOME/provost/profiles or ~/.config/...)
 # forced_delim=""              # string: user-forced delimiter
 # only_good=0                  # flag: --good flag
 # tag_filter=""                # string: --tags filter
@@ -37,6 +39,8 @@
 # suggest_only=0               # flag: --suggest flag
 # suggest_save_name=""         # string: --suggest-save name
 # output_format="plain"        # string: plain|json|csv|tsv
+# id_cols=""                   # string: --id-columns, comma-separated (PV-058)
+# time_column=""               # string: --time-column NAME (PV-058)
 # cleanup_files=()             # array: temp files to clean on EXIT
 # compare_files=()             # array: --compare paths (owner: option parser; reader: _compare.sh)
 # _STRIP_BOM_RESULT=""         # string: working file path after BOM strip (owner: _csv.sh::strip_bom)
@@ -50,7 +54,7 @@
 # file_size=""                 # string: file size in bytes
 
 # --- Per-Column Statistics (owner: provost-analyze column stats loop) ---
-# COL_TYPE=()                  # array: "numeric" or "categorical"
+# COL_TYPE=()                  # array: "numeric", "categorical" or "identifier" (PV-058)
 # COL_NUMERIC=()               # array: count of numeric values per column
 # COL_TEXT=()                  # array: count of non-numeric values per column (ENV-132)
 # COL_MEAN=()                  # array: mean (numeric only, "" for categorical)
@@ -93,9 +97,12 @@
 # --- Threshold State (owner: lib/_threshold.sh) ---
 # threshold_specs=()           # array: user-provided threshold specs
 # threshold_exit_code=0        # flag: 1 if any threshold failed
+# threshold_failed_ids=()      # array: item ids of failed/unreadable thresholds and their
+#                              #        summary; always printed, never promoted (PV-058)
 
 # --- Missing-value awk contract (owner: lib/_helpers.sh, mutated in provost-analyze) ---
 # AWK_ISMISSING=""             # string: awk function definition for ismissing(v)
+# AWK_FULLNUM=""               # string: awk function fullnum(s): a number's full value (PV-058)
 
 # --- ENV-063 sampling (owner: provost-analyze) ---
 # head_n=""                    # string: --head N value
@@ -110,6 +117,9 @@
 # --- ENV-067 Benford alpha (owner: provost-analyze) ---
 # BENFORD_ALPHA="0.05"         # string: significance level
 # BENFORD_CRIT="15.507"        # string: chi-squared df=8 critical value
+
+# --- PV-058 time series (owner: provost-analyze) ---
+# TS_REASON=""                 # string: why the rows are taken as a time series
 
 # --- ENV-064 JSON envelope (owner: provost-analyze) ---
 # VERSION=""                   # string: tool version, embedded in JSON output
