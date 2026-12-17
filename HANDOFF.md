@@ -47,8 +47,10 @@ steps 1x; 2.27.0); a small capture filed in a fraction of the time, by one
 ceiling scan and a dataset's own strategy tried first (QD-056, Next steps
 1y; 2.28.0); a contributor licence agreement, `CLA.md`, with
 `CONTRIBUTING.md` and a pull request template (PV-047; 2.28.1, docs
-only); nineteen fixes found by running 2.28.1 for the provost book (PV-049
-to PV-067, Next steps 1z; 2.29.0). 2.4.0 added `provost
+only); no ticket id in anything provost prints, since provost is public
+and its tickets are not (PV-068; 2.28.2); and nineteen fixes found by
+running 2.28.1 for the provost book (PV-049 to PV-067, Next steps 1z;
+2.29.0). 2.4.0 added `provost
 verify` and input hashes (PV-026), the run manifest (PV-020) and the
 2026-11-04 to 2026-11-09 fixes to 2.3.0. **From 2.4.0 on every change moves
 the version** (`CLAUDE.md`, "Every change moves the version";

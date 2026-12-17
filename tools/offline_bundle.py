@@ -398,7 +398,7 @@ def cmd_pack(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="offline_bundle.py",
-                                 description="provost's offline install bundle (PV-025)")
+                                 description="provost's offline install bundle")
     sub = ap.add_subparsers(dest="cmd")
     b = sub.add_parser("build", help="make the bundle directory")
     b.add_argument("--dist", required=True, help="directory holding the wheel and sdist")

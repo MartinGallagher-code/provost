@@ -8464,7 +8464,7 @@ _upgrade_plan () {
         n=0; for f in "$(_ds_dir)"/*.tsv; do [[ -f "$f" ]] && n=$((n + 1)); done
         _PLAN+=("format 2 → 3: add the capture column to every dataset, filled in from provenance.tsv ($n dataset(s))")
     fi
-    (( fmt < 4 )) && _PLAN+=("format 3 → 4: put right any row whose capture column a reconcile matched by name (PV-015), from provenance.tsv")
+    (( fmt < 4 )) && _PLAN+=("format 3 → 4: put right any row whose capture column a reconcile matched by name, from provenance.tsv")
     (( fmt < _STORE_FORMAT )) && _PLAN+=(".store_format: $fmt → $_STORE_FORMAT")
     return 0
 }
@@ -8649,7 +8649,7 @@ _store_check () {
                 else w3[ds]++
             } }
         END {
-            for (d in w3) note("datasets/" d ".tsv: " w3[d] " row(s) whose column 2 is not their capture: format 3'"'"'s known fault (PV-015), put right by the migration to format 4")
+            for (d in w3) note("datasets/" d ".tsv: " w3[d] " row(s) whose column 2 is not their capture: format 3'"'"'s known fault, put right by the migration to format 4")
             for (d in PDS) if (!(d in SEEN)) fail("provenance.tsv names dataset " d ", which has no file")
             m = (rmax > pmax) ? rmax : pmax
             if (NEXT > 0 && NEXT <= m) fail(".next_row_id is " NEXT ", but row #" m " is already used")

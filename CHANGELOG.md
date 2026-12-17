@@ -2,7 +2,7 @@
 
 ## 2.29.0 — 2026-12-17 — nineteen fixes from the book's run of 2.28.1: store safety, bookkeeping, stats, the engine, the terminal and the docs (PV-049–PV-067)
 
-`VERSION` 2.28.1 → 2.29.0, and the `man/provost.1` header. Minor: new
+`VERSION` 2.28.2 → 2.29.0, and the `man/provost.1` header. Minor: new
 options (`uncontrol --forget`, `search -E`, `--plugin-dir=DIR`, `stats`'
 identifier columns) and fixes. Every fault here was found by running 2.28.1
 while writing the provost book, and each has its own ticket.
@@ -155,6 +155,22 @@ and `openssl`; `extract/README.md`'s counts are the tree's (274 strategies
 in 16 directories), and smoke part `extract-readme` keeps them so;
 `completions/provost.bash` offers every capture option `run --help` lists,
 and `uncontrol --forget`, and no longer says an installer puts it in place.
+
+## 2.28.2 — 2026-12-17 — no ticket ids in what provost prints (PV-068)
+
+`VERSION` 2.28.1 → 2.28.2, and the `man/provost.1` header. Patch: wording.
+provost is public and its tickets are not, so nothing it prints names one.
+The provost book prints its output, which is how PV-015 reached the book
+(books BK-026).
+
+- `provost`: the format 3 → 4 step of `provost store migrate`'s plan, and
+  `provost store check`'s note on format 3's known fault, no longer name
+  PV-015.
+- `tools/offline_bundle.py`: its `--help` no longer names PV-025.
+- `CLAUDE.md`: the private board's link is replaced by the rule never to
+  link it or any `claude.ai` page from this repository (shared_tools ST-048).
+- `tests/smoke.sh`: the format 3 check matches the new wording, and a new
+  check fails if `store check` names a ticket.
 
 ## 2.28.1 — 2026-12-15 — a contributor licence agreement (PV-047)
 
