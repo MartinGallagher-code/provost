@@ -32,14 +32,6 @@
 #
 set -euo pipefail
 
-# The top-level VERSION file is the single source of truth (pyproject reads
-# it too, so `provost --version` and the wheel can never disagree); the
-# literal is only a fallback for a stripped-down copy shipped without it.
-PROVOST_VERSION="0.0.0-unknown"
-if [[ -f "${BASH_SOURCE[0]%/*}/VERSION" ]]; then
-    read -r PROVOST_VERSION < "${BASH_SOURCE[0]%/*}/VERSION" || true
-fi
-
 # ---------------------------------------------------------------------------
 # Config (env-overridable; PROVOST_* is the post-rename namespace)
 # ---------------------------------------------------------------------------
@@ -54,7 +46,7 @@ _default_home () { _abspath "${PROVOST_HOME:-$HOME/.provost}"; }
 
 # The real directory of this script, following symlinks — so provost finds its
 # bundled extract/analyze/transform trees even when invoked via a symlink on
-# PATH (e.g. after install.sh). Computed once; used by all path resolvers.
+# PATH. Computed once; used by all path resolvers.
 _provost_root () {
     local src="${BASH_SOURCE[0]}" d
     if command -v readlink >/dev/null 2>&1; then
@@ -67,6 +59,17 @@ _provost_root () {
     cd -P "$(dirname "$src")" && pwd
 }
 PROVOST_ROOT="$(_provost_root)"
+# The top-level VERSION file is the single source of truth (pyproject reads
+# it too, so `provost --version` and the wheel can never disagree); the
+# literal is only a fallback for a stripped-down copy shipped without it.
+# Read from the script's real directory, not the path it was started by: a
+# symlink on PATH has no VERSION beside it, and the number is written into
+# every new store and archive (PV-050).
+PROVOST_VERSION="0.0.0-unknown"
+if [[ -f "$PROVOST_ROOT/VERSION" ]]; then
+    read -r PROVOST_VERSION < "$PROVOST_ROOT/VERSION" || true
+fi
+[[ -n "$PROVOST_VERSION" ]] || PROVOST_VERSION="0.0.0-unknown"
 # The engine's table of strategy ceilings (QD-056) is handed down by `batch`
 # to its own parses only: one inherited from anywhere else is never read.
 unset PROVOST_CEIL_TABLE

@@ -4100,6 +4100,25 @@ ir_out="$(PROVOST_WORKSPACE="$IRWS7" own_pg "$IRMUT/provost" run --name ip "$IRB
 check "mutation: with the plain traps an interrupted run files nothing" "no captures yet" "$(PROVOST_WORKSPACE="$IRWS7" "$IRMUT/provost" log 2>&1)"
 fi
 
+if _part symlink; then
+# provost run through a symlink (a hand install on PATH) reads VERSION from
+# the script's real directory, and records that number in a new store (PV-050).
+SLD="$(mktemp -d)"; ln -s "$PROVOST" "$SLD/provost"; ln -s "$SLD/provost" "$SLD/provost2"
+SLV="$(cat "$HERE/../VERSION")"
+check "--version through a symlink prints VERSION" "provost $SLV" "$("$SLD/provost" --version | head -n 1)"
+check "...and through a chain of two" "provost $SLV" "$("$SLD/provost2" --version | head -n 1)"
+check "...and found on PATH by name" "provost $SLV" "$(PATH="$SLD:$PATH" provost2 --version | head -n 1)"
+SLWS="$(mktemp -d)/.sl"
+printf 'a b\n1 2\n3 4\n' | PROVOST_WORKSPACE="$SLWS" "$SLD/provost2" >/dev/null 2>&1 || true
+check "a store made through a symlink records the real version" "store model $SLV)" "$(cat "$SLWS/.provostrc" 2>&1)"
+check_not "...not the fallback" "0.0.0-unknown" "$(cat "$SLWS/.provostrc" 2>&1)"
+# A copy shipped without VERSION still says so with the fallback.
+SLM="$(mktemp -d)"
+for f in extract analyze transform lib; do ln -s "$HERE/../$f" "$SLM/$f"; done
+cp "$PROVOST" "$SLM/provost"
+check "a copy with no VERSION reports the fallback" "provost 0.0.0-unknown" "$("$SLM/provost" --version | head -n 1)"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do
