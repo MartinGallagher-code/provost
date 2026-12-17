@@ -329,6 +329,7 @@ function blob_line(line,    n, F, i, k, v) {
         if (k == "input_sha256" || k == "input_bytes") return
         if (k == "id") MID = substr(line, n + 1)
         if (k == "output_sha256") { if (!(MID in OUT256)) return; line = k "\t" OUT256[MID] }
+        else if (n && (k in OWNKEY)) line = k "\t" pseudo(substr(line, n + 1))
         else if (n) { v = export_line(substr(line, n + 1)); line = k "\t" v }
     } else {
         line = export_line(line)
@@ -418,6 +419,17 @@ function sline(line,    n, msg, got, l, rest, new, sp, mode_, sha, path, p) {
 }
 
 BEGIN {
+    # meta.tsv keys that are provost's own record, never a user's text: they
+    # are pseudonymised (a dataset name follows its renamed path) but never
+    # put through the secret rules, which would rewrite "redacted
+    # password=1" and count it as a secret the export found (PV-052).
+    nown = split("id ts source strategy confidence coverage consistency dataset datasets dataset_rows " \
+                 "dataset_coverage dataset_consistency row_ids batch redacted raw_redacted truncated " \
+                 "parsed_bytes raw_bytes interrupted rc auto_multi auto_multi_model_parts command_changed " \
+                 "command_fit detection layout_model single_strategy single_confidence single_coverage " \
+                 "single_consistency units units_columns renamed_columns context_columns llm_skip_audit " \
+                 "labeller held pseudonymised", OWNA, " ")
+    for (i = 1; i <= nown; i++) OWNKEY[OWNA[i]] = 1
     if (MODE == "collect" || MODE == "blobs" || MODE == "stream") pseudo_init()
     if (MODE == "blobs" || MODE == "stream") {
         if (OUT256F != "") { while ((getline l < OUT256F) > 0) { split(l, F, "\t"); OUT256[F[1]] = F[2] } close(OUT256F) }
