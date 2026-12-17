@@ -4187,6 +4187,57 @@ gm rm -f other >/dev/null 2>&1
 check "a rewrite keeps a file's own mode (640)" "640" "$(gm_mode "$GMWS/provenance.tsv")"
 fi
 
+if _part no-store; then
+# Commands that can do nothing in an empty store refuse when there is none,
+# and create nothing (PV-057): a mistyped PROVOST_WORKSPACE or a cd into the
+# wrong directory used to leave an empty store behind.
+for c in "restore latest" "restore c0001" prev next "rm c0001" "rm --capture c0001" "annotate c0001 k=v" \
+         files "search x" diff "source 1" "source c0001"; do
+    NSH="$(mktemp -d)"
+    # shellcheck disable=SC2086
+    ns_out="$(cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" $c 2>&1; echo "rc=$?")"
+    check "'$c' with no store exits 1" "rc=1" "$ns_out"
+    check "...saying there is no store" "no store at $NSH/.provost" "$ns_out"
+    check "...and creates none" "none" "$([[ -e "$NSH/.provost" ]] && echo made || echo none)"
+done
+NSW="$(mktemp -d)/typo/.provost"
+check "a PROVOST_WORKSPACE that does not exist is not made by restore" "none" \
+    "$(PROVOST_WORKSPACE="$NSW" "$PROVOST" restore latest >/dev/null 2>&1; [[ -e "$NSW" ]] && echo made || echo none)"
+# Commands that write a capture still create it.
+NSH="$(mktemp -d)"
+printf 'a b\n1 2\n' | (cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" >/dev/null 2>&1)
+check "piped input still creates the store" "made" "$([[ -d "$NSH/.provost/.git" ]] && echo made || echo none)"
+check "...and restore then works" "restored workspace to latest" \
+    "$(cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" restore latest 2>&1)"
+fi
+
+if _part step-batch; then
+# prev and next step through every capture of a batch, one at a time: a
+# batch's captures share one commit, so the id brought up is kept (PV-054).
+SBWS="$(mktemp -d)/.sb"; SBD="$(mktemp -d)"
+printf 'a b\n1 2\n' > "$SBD/b1.txt"; printf 'x y\n3 4\n' > "$SBD/b2.txt"; printf 'p q\n5 6\n' > "$SBD/b3.txt"
+sb () { local o; o="$(PROVOST_WORKSPACE="$SBWS" "$PROVOST" "$@" 2>&1 || true)"; printf '%s\n' "${o%%$'\n'*}"; }
+PROVOST_WORKSPACE="$SBWS" "$PROVOST" run printf 'k v\n1 2\n' >/dev/null 2>&1
+PROVOST_WORKSPACE="$SBWS" "$PROVOST" batch "$SBD/b1.txt" "$SBD/b2.txt" "$SBD/b3.txt" >/dev/null 2>&1
+check "the batch's captures share one commit" "$(git -C "$SBWS" rev-parse capture-c0002)" "$(git -C "$SBWS" rev-parse capture-c0004 2>&1)"
+check "prev from the latest brings up c0003" "brought up c0003" "$(sb prev)"
+check "...then c0002" "brought up c0002" "$(sb prev)"
+check "...then c0001" "brought up c0001" "$(sb prev)"
+check "...and stops at the first" "already at the first capture (c0001)" "$(sb prev)"
+check "next brings up c0002" "brought up c0002" "$(sb next)"
+check "...then c0003" "brought up c0003" "$(sb next)"
+check "...then c0004" "brought up c0004" "$(sb next)"
+check "...then returns to the latest" "restored workspace to latest" "$(sb next)"
+check "next at the latest says so" "already at the latest" "$(sb next)"
+sb restore c0003 >/dev/null
+check "restore of a batch capture is the one next steps from" "brought up c0004" "$(sb next)"
+sb restore c0004 >/dev/null
+check "...and the one prev steps from" "brought up c0003" "$(sb prev)"
+check "the id is kept in the git dir, not the tracked tree" "" "$(git -C "$SBWS" status --porcelain 2>&1)"
+sb restore latest >/dev/null
+check "restore latest forgets it" "none" "$([[ -e "$SBWS/.git/provost-restored" ]] && echo kept || echo none)"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do

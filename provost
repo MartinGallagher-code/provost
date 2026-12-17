@@ -1348,6 +1348,18 @@ _ensure_workspace () {
     _migrate_store
 }
 
+# _require_workspace — as _ensure_workspace, for a command that can do
+# nothing useful in an empty store (restore, prev, next, rm, annotate, ...):
+# when there is no store it says so and exits 1, creating nothing (PV-057).
+# A mistyped PROVOST_WORKSPACE or a cd into the wrong directory would
+# otherwise leave an empty store behind. Commands that write a capture keep
+# _ensure_workspace, which makes the store.
+_no_store_die () { die "no store at $PROVOST_WORKSPACE — nothing to do there (capture something first, or check PROVOST_WORKSPACE and the directory you are in)."; }
+_require_workspace () {
+    [[ -d "$PROVOST_WORKSPACE/.git" ]] || _no_store_die
+    _ensure_workspace
+}
+
 # Allocate the next capture id from the monotonic counter (under the lock).
 # Ids are never reused — not after an 'rm' purge, a prune or an archive --purge, not after a 'restore'.
 # Result in $_CAPID.
@@ -5154,12 +5166,13 @@ cmd_restore () {
     [[ $# -ge 1 ]] || _cmd_usage_die restore
     case "$1" in -h|--help) _cmd_help restore ;; esac
     [[ $# -eq 1 ]] || _cmd_usage_die restore
-    _ensure_workspace
+    _require_workspace
     local target="$1" out main
     if [[ "$target" == "latest" ]]; then
         main="$(_main_branch)"
         _lock
         out="$(_git checkout -q "$main" 2>&1)" || { printf 'git: %s\n' "$out" >&2; die "could not return to latest ($main)."; }
+        rm -f "$(_restored_file)"
         _unlock
         ok "restored workspace to latest ($main)."
         return 0
@@ -5170,6 +5183,7 @@ cmd_restore () {
     # Bring that capture's committed tree back up (detached).
     _lock
     out="$(_git checkout -q "capture-$target" 2>&1)" || { printf 'git: %s\n' "$out" >&2; die "checkout failed for capture-$target."; }
+    printf '%s\n' "$target" > "$(_restored_file)" 2>/dev/null || true
     _unlock
     ok "brought up $target (detached; new captures are refused until you return). Step with: provost next / prev; return with: provost restore latest"
     local capd; capd="$(_cap_dir)/$target"
@@ -5182,9 +5196,23 @@ _capture_ids () {
         | sed -n 's/^capture-\(c[0-9]*\)$/\1/p'
 }
 # The capture the store is restored to; empty when it is on the latest.
+# A batch files all its captures in one commit, so several capture tags name
+# the same commit and git cannot tell which of them was brought up. 'restore'
+# keeps the id in the store's git dir (not the tracked tree), and this reads
+# it back while HEAD is still that capture's commit (PV-054); otherwise the
+# lowest id tagged on HEAD.
+_restored_file () { printf '%s/.git/provost-restored
+' "$PROVOST_WORKSPACE"; }
 _current_capture () {
     _git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
-    _git describe --tags --exact-match --match 'capture-c*' HEAD 2>/dev/null | sed 's/^capture-//'
+    local r="" head
+    head="$(_git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || return 0
+    IFS= read -r r < "$(_restored_file)" 2>/dev/null || true
+    if _valid_capid "$r" && [[ "$(_git rev-parse -q --verify "refs/tags/capture-$r^{commit}" 2>/dev/null)" == "$head" ]]; then
+        printf '%s\n' "$r"; return 0
+    fi
+    _git tag --points-at HEAD --list 'capture-c*' 2>/dev/null | sed -n 's/^capture-\(c[0-9]*\)$/\1/p' \
+        | sort -t c -k 2,2n | head -n 1
 }
 
 # next / prev — step the restored store one capture forward or back, as
@@ -5195,7 +5223,7 @@ cmd_step () {
     local verb="$1"; shift
     case "${1:-}" in -h|--help) _cmd_help "$verb" ;; esac
     [[ $# -eq 0 ]] || _cmd_usage_die "$verb"
-    _ensure_workspace
+    _require_workspace
     local -a ids=(); local x cur pos=-1 n i
     while IFS= read -r x; do [[ -n "$x" ]] && ids+=("$x"); done < <(_capture_ids)
     n=${#ids[@]}
@@ -5242,7 +5270,7 @@ cmd_files () {
         else _cmd_usage_die files; fi
         shift
     done
-    [[ -d "$PROVOST_WORKSPACE/.git" ]] || die "no store yet — capture something first."
+    [[ -d "$PROVOST_WORKSPACE/.git" ]] || _no_store_die
     if [[ -z "$id" ]]; then
         id="$(_latest_files_id)"
         [[ -n "$id" ]] || die "no run files yet — they are kept for captures made in a controlled directory (see 'provost control')."
@@ -5304,7 +5332,7 @@ cmd_search () {
         esac
     done
     [[ -n "$pat" ]] || _cmd_usage_die search
-    [[ -d "$PROVOST_WORKSPACE/.git" ]] || die "no store yet — capture something first."
+    [[ -d "$PROVOST_WORKSPACE/.git" ]] || _no_store_die
     local rev=HEAD
     if [[ "$what" == files ]]; then
         (( ${#names[@]} == 0 )) || usage_die "--files searches every file a run kept; leave out dataset names."
@@ -5372,7 +5400,7 @@ cmd_diff () {
         else _cmd_usage_die diff; fi
         shift
     done
-    [[ -d "$PROVOST_WORKSPACE/.git" ]] || die "no store yet — capture something first."
+    [[ -d "$PROVOST_WORKSPACE/.git" ]] || _no_store_die
     local main; main="$(_main_branch)"
     _mktempd diff; local tmp="$_MKTEMPD"
     # Default: the last two captures (that filed into NAME, when one is given);
@@ -5961,6 +5989,7 @@ cmd_source () {
     [[ $# -ge 1 ]] || _cmd_usage_die source
     case "$1" in -h|--help) _cmd_help source ;; esac
     [[ $# -eq 1 ]] || _cmd_usage_die source
+    [[ -d "$PROVOST_WORKSPACE/.git" ]] || _no_store_die
     # A capture id (c0007, capture-c0007, latest, latest~1) shows that whole
     # capture.
     if [[ "$1" =~ ^(capture-)?c[0-9]{1,12}$ ]]; then _source_capture "$(_capid_of "$1")"; return; fi
@@ -6045,7 +6074,7 @@ cmd_annotate () {
         [[ "$v" != *$'\n'* && "$v" != *$'\r'* ]] || usage_die "a value cannot hold a line break ($k)."
         keys+=("$k"); lines+=("#% $(_prologue_word "$k" "$v")")
     done
-    _ensure_workspace
+    _require_workspace
     _lock
     _require_on_branch
     local capd; capd="$(_cap_dir)/$id"
@@ -6540,7 +6569,7 @@ cmd_rm () {
     done
     if [[ ${#caps[@]} -gt 0 ]]; then
         [[ ${#names[@]} -eq 0 ]] || usage_die "rm takes dataset names or --capture, not both."
-        _ensure_workspace
+        _require_workspace
         _require_on_branch
         _rm_captures "$yes" "${caps[@]}"
         return
@@ -6548,7 +6577,7 @@ cmd_rm () {
     [[ ${#names[@]} -gt 0 ]] || _cmd_usage_die rm
     local n
     for n in "${names[@]}"; do _require_name "$n"; done
-    _ensure_workspace
+    _require_workspace
     _require_on_branch
 
     local dir; dir="$(_ds_dir)"
