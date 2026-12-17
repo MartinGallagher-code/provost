@@ -42,12 +42,8 @@ _provost_analyze_complete () {
                 fi
             done
             if [[ -z "$pdir" ]]; then
-                # Guess default relative to script location (installed or local)
-                local script_dir
-                script_dir="$(command -v provost-analyze 2>/dev/null)"
-                if [[ -n "$script_dir" ]]; then
-                    pdir="$(dirname "$(readlink -f "$script_dir")")/profiles"
-                fi
+                # The engine's default (PV-059): the user's config directory.
+                pdir="${XDG_CONFIG_HOME:-${HOME:-}/.config}/provost/profiles"
             fi
             if [[ -n "$pdir" && -d "$pdir" ]]; then
                 local names=()
@@ -67,7 +63,8 @@ _provost_analyze_complete () {
         --delimiter|--max-corr-cols|--max-groups|--max-group-unique|\
         --columns|--threshold|--top-n|--numeric-columns|--column-types|\
         --categorical-columns|--missing-values|--categorical-unique-max|\
-        --categorical-ratio-max|--head|--sample|--seed|--log-file)
+        --categorical-ratio-max|--head|--sample|--seed|--log-file|\
+        --id-columns|--time-column)
             # Free-form values; fall through to default completion (files)
             ;;
     esac
@@ -80,7 +77,7 @@ _provost_analyze_complete () {
             --list-items --suggest --suggest-save
             --format --max-corr-cols --max-groups --max-group-unique
             --columns --compare --threshold --mode --summary
-            --timeseries --top-n
+            --timeseries --time-column --id-columns --top-n
             --numeric-columns --categorical-columns --column-types
             --missing-values --missing-values-case-insensitive
             --categorical-unique-max --categorical-ratio-max

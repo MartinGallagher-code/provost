@@ -48,7 +48,8 @@ wrote is read, as it is, by every later release.
   `archive --purge --yes`; `annotate`; `restore`, `prev`, `next`; `control`)
   first brings an older store up to the current
   format, in a commit of its own (`provost: store maintenance (... store
-  format 4)`), and then does its work. The migration is in the store's git
+  format 4 (was N))`, naming the steps that ran and, in its body, the
+  datasets each one rewrote), and then does its work. The migration is in the store's git
   history like any other change, so the store as it was is still there.
 - **A command that only reads never changes a store on disk.** `ls`, `show`,
   `source`, `log`, `search`, `files`, `diff`, `stats`, `triage`, `verify`,
@@ -220,7 +221,9 @@ Rules that hold for every dataset:
 **`unsorted.tsv`** holds the inputs that were held back (no parser was
 confident enough, or the quality gate stopped it): one row per held capture,
 columns `#`, `capture` (format 3 on), `raw`, where `raw` is the whole stored
-input (`output.txt`) base64-encoded on one line.
+input (`output.txt`) base64-encoded on one line. Why each was held is in its
+capture's `meta.tsv` (`held`, 2.29.0 on); `provost triage` and `provost show
+unsorted` add it as a last column, `held`, which the file itself does not have.
 
 ## Column types
 
@@ -331,7 +334,14 @@ Each capture is a directory `captures/cNNNN/`: `c` and at least four digits
 A capture `rm`, `prune` or `archive --purge` removes loses its directory
 (and its tags); its number is not used again, and git's history still holds
 it. `rm` of a dataset that a capture also filed into another
-dataset keeps the capture and rewrites the `dataset` line of its meta.tsv.
+dataset keeps the capture, and so does `rm --no-purge` of any dataset; either
+way every meta.tsv key that names the removed dataset is rewritten without it
+(`dataset`, `strategy`, `confidence`, `coverage`, `consistency`,
+`datasets`, `dataset_rows`, `dataset_coverage`, `dataset_consistency`), and
+`removed_datasets` lists it. A capture `--no-purge` kept after every dataset
+it fed was removed has an empty `dataset`, and `provost log` shows it as
+`(removed)`. (Before 2.29.0, `dataset_coverage` and `dataset_consistency`
+kept the removed name, and `--no-purge` rewrote nothing.)
 
 ## meta.tsv
 
@@ -352,14 +362,18 @@ Always present:
 Written by every capture since format 1, possibly empty: `command` (a
 `run`'s command line, quoted as a shell would need it), `rc` (a `run`'s exit
 status; empty for `inject`), `strategy` (the parser, per dataset,
-comma-separated), `confidence` (per dataset).
+comma-separated; `none` for a capture held because no parser read it at all),
+`confidence` (per dataset). Before 2.29.0 such a capture's `strategy` was
+written as its confidence, `0`, by mistake.
 
 Present when they apply:
 
 | Key | Value |
 |---|---|
+| `held` | Why the capture was held back into `unsorted` (2.29.0 on): `no-match`, `low-confidence (C<T)`, the quality gate's reason (`low-coverage (...)`, `low-consistency (...)`), or a strict manifest's refusal, then, after `; `, what else was tried and why it did not help (segmenting, the layout model, a template). One line. Absent on a capture that was filed. |
 | `coverage`, `consistency` | The quality gate's measures, per cent. |
 | `datasets`, `dataset_rows`, `dataset_coverage`, `dataset_consistency` | With more than one dataset: how many, and per dataset `NAME:#A..B` (or `NAME:none`), its coverage and its consistency. |
+| `removed_datasets` | After `rm` of a dataset the capture fed (and that it kept): the removed names, comma-joined. |
 | `auto_multi`, `auto_multi_model_parts` | The input was segmented into parts (`segmented (KIND): REASON`), or segmenting was tried and declined (`declined: ...`). |
 | `layout_model` | `filed: ...` or `declined: ...`: whether the layout model filed it. |
 | `labeller` | When the layout model ran: `lm` (the tiny LM labelled), `trees`, or `trees (fallback: WHY)` when an LM was asked for and did not load (2.27.0 on). |
@@ -497,9 +511,12 @@ store that never disposed of anything has no such file. Header and columns:
 | `raw_sha256` | For a truncated capture, the sha256 of its kept input, which is **left in place** in the artifact directory (it is outside git, and the same bytes may serve another capture); else empty. |
 
 A disposal removes a capture from the working store, as `rm --capture` does:
-git's history (the commit before the disposal) still holds it, and
-`provost source ID` still finds it there. Destroying it from the history as
-well would mean rewriting it; provost does not do that.
+git's history (the commit before the disposal) still holds it. Its
+`capture-ID` tag goes with it, so `provost source ID` and `provost restore
+ID` no longer find it ("no such capture"); git does, from the disposal
+commit's parent (`git -C STORE show HEAD~1:captures/ID/output.txt` right
+after it, or `git log --all -- captures/ID` later). Destroying it from the
+history as well would mean rewriting it; provost does not do that.
 
 `store check` checks the header and each line's form, that no capture is
 recorded twice, that no capture recorded is still in `captures/`, that every

@@ -1,0 +1,8 @@
+kernel.hostname          = node01
+kernel.pid_max           = 4194304
+net.core.somaxconn       = 4096
+vm.swappiness            = 10
+Listen Address           = 0.0.0.0
+Max Clients              = 512
+a                        = 1
+log level		 = info

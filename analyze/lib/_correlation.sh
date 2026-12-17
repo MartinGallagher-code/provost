@@ -29,25 +29,8 @@ run_correlation_analyses () {
         return
     fi
 
-    # ENV-126: skip the whole correlation pipeline (matrix + pairs +
-    # regression + pairwise + outlier-cooccurrence + dimension summary)
-    # when none of its kinds are kept. The matrix awk is the costliest
-    # single computation in provost-analyze for wide datasets, so this is
-    # the biggest filter-skip win available.
-    #
-    # Dependency: `run_suggested_drops` (kind=drop_suggest) reads the
-    # CORR_VALUES globals to suggest dropping high-correlation columns.
-    # If that kind is kept we still need the matrix even if no
-    # correlation-kind output is requested.
-    if ! _will_keep_kind corr_matrix \
-       && ! _will_keep_kind corr_pairs \
-       && ! _will_keep_kind regression \
-       && ! _will_keep_kind pairwise_complete \
-       && ! _will_keep_kind outlier_cooccur \
-       && ! _will_keep_kind corr_strength \
-       && ! _will_keep_kind drop_suggest; then
-        return
-    fi
+    # (ENV-126 skipped this pipeline when --kinds left its items out; PV-059
+    # removed that, as skipping renumbered every later item.)
 
     if [[ "$corr_numeric_count" -gt "$MAX_CORR_COLS" ]]; then
         echo "Warning: $corr_numeric_count numeric columns found but correlation matrix limited to MAX_CORR_COLS=$MAX_CORR_COLS; columns $((MAX_CORR_COLS+1))-${corr_numeric_count} dropped" >&2

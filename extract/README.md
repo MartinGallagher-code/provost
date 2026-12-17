@@ -25,7 +25,7 @@ strategy.
 |---|---|
 | `provost-extract` | engine entry point (invoked internally by `provost`) |
 | `lib/` | engine libraries (dispatch, format, postprocess, …) |
-| `strategies/` | the 265 format-detection strategies, in 15 category dirs (116 generic format parsers in `delimited/` + `structured/`) |
+| `strategies/` | the 274 format-detection strategies, in 16 category dirs (118 generic format parsers in `delimited/` + `structured/`) |
 | `tools/` | strategy-authoring helpers (`new_strategy.sh`, `review_strategy.sh`) |
 | `samples/` | sample inputs used by the strategy tests |
 | `tests/` | the strategy + engine test suite (`bash tests/run_tests.sh`) |
@@ -33,11 +33,12 @@ strategy.
 
 ## Strategy count
 
-268 strategy files (`ls strategies/*/*.sh | wc -l`): delimited 89, system 58,
-network 31, structured 29, security 11, filesystem 8, build 8, misc 8,
-database 6, hardware 6, packages 6, scientific 5, cloud 1, container 1,
-profiling 1. Re-count after adding or removing one — the number is only true
-when it is counted. Every strategy has a `## Sample:` file under `samples/`
+274 strategy files (`ls strategies/*/*.sh | wc -l`): delimited 89, system 58,
+network 31, structured 29, security 11, build 8, filesystem 8, misc 8,
+database 6, hardware 6, hpc 6, packages 6, scientific 5, cloud 1, container 1,
+profiling 1. Re-count after adding or removing one: `tests/smoke.sh` (part
+`extract-readme`) fails when these numbers, or the table's above, are not the
+tree's. Every strategy has a `## Sample:` file under `samples/`
 and a golden under `tests/golden/`; `tests/verify_strategy_outputs.sh`
 fails (rather than skips) when either is missing.
 
@@ -251,7 +252,13 @@ case-insensitively, `_` read as `-`. `hints.tsv` rows: a matching row whose
 tool is the command wins over an earlier matching row for another tool, and a
 row for another tool that routes to a tool-specific strategy is passed over.
 A relay (`cat`, `echo`, `printf`, `ssh`, a shell, `grep`, `sort` …: `_CMD_RELAYS`) names no
-format and is ignored. `--command-hint NAME` is the weaker statement provost
+format and is ignored; so does a launcher that runs another command and passes
+its output on — the job and MPI launchers `srun`, `salloc`, `mpirun`,
+`mpiexec`, `orterun`, the parallel shells `pdsh` and `clush`, GNU `parallel`.
+A `--command` that names no strategy (no tool-specific strategy is written for
+it and no `hints.tsv` row is for it: `_cmd_resolve`) ranks nothing lower and
+passes no hint row over, so the content's own winner stands — iperf3's output
+run as `foo` is still `iperf3-intervals`'. `--command-hint NAME` is the weaker statement provost
 makes for `--name` and a batch NAME (a dataset name may be only a label): a
 strategy or hint row written for NAME ranks higher, nothing ranks lower and no
 hint row is passed over; it is used when there is no `--command`, or the
@@ -338,7 +345,11 @@ it when the kept part is wide. So the engine measures a second signal:
   whitespace-table parser otherwise takes the grid for a table and glues the
   banner and key/value lines into its cells at full coverage, so the hold
   never sees it. Each grid token is a row (key = name, value = sign) under
-  the grid's `…:` title line as its section.
+  the grid's `…:` title line as its section. A second exception: a document
+  sectioned by two or more `== NAME ==` banners (`apptainer inspect`'s
+  `== labels ==` / `== runscript ==`) is ranked at 83. The preprocessing drops
+  a lone such banner as decoration but keeps two or more, and each one is a
+  title here: its name is the `section` of every row below it.
 
 ### Sections glued into cells
 
@@ -389,7 +400,9 @@ cover ~100%. A person sees at once that "column `Size` holds `Oct`, `2`,
   a name column of words and phrases, or a version column of `2.0` and
   `1.2.3`, is consistent, while numbers among words, words among numbers or
   times among sizes are not. A dotted quad counts as IPv4 and version, a
-  dotted date (`2026.10.13`) as date and calendar version. A column's score is
+  dotted date (`2026.10.13`) as date and calendar version; a range of two
+  decimals at one precision, the first no greater (iperf3's `0.00-1.00`), is
+  digit-punctuation, not a version. A column's score is
   the share of its filled cells in its best family; a cell holding a WORD CUT
   IN HALF (an alphanumeric run of 3+ bytes, with a letter, that the input
   never prints — `lgorithm`) and a rule-debris cell count as mismatches. A
@@ -458,7 +471,7 @@ evidence, the more specific one (lower priority number) wins. Set
 | Bespoke, strong signature | **92** | a tool-unique literal or layout (banner, header, fixed field set) only that tool prints | the default for a per-tool strategy outside `delimited/` + `structured/` (98 strategies) |
 | Bespoke, distinctive | **88** | distinctive, but a sibling tool or a common format prints the same shape | 12 strategies — see below |
 | Grammar | **85** | the whole input validates against a formal grammar, or a strict dialect of one | `json`, `json-array`, `jsonl`, `yaml`, `toml`, `xml`, `csv`, `tsv`, `har`; dialects that must outrank their grammar: `quoted-fields` (CSV), `dns-records` / `columnar-specs` (TSV-shaped), `colon-pairs` (YAML-shaped), `kv-pairs` (CSV-shaped); `pipe-table` / `bracket-log` at their strongest |
-| Format-specific generic | **70–85**, default **80** | a distinctive syntax (box drawing, psql rules, dot leaders, tree glyphs, `KEY=VALUE` blocks, blank-line records …) | the other `delimited/` + `structured/` parsers at 80; `equals` 75 when ≥ 90% of lines are tight `KEY=VALUE`; `prefix-message` 72 / 80 / 84 by how much typed prefix its line grammar has (a dated timestamp or `file:line:col` 2 points, level / logger / code 1 …), less a third of the share of lines it does not explain; `help-columns` 82 (≥ 5 aligned entries) or 78. Weak-signature bespoke strategies whose detector is a shape heuristic rather than a tool-unique literal sit at or just under this default (`user-groups` 80, `pkg-config` 79). `kv-report` 70 is RESCUE ONLY — never ranked; it reports 70 when it replaces a held low-coverage claim (see "Line coverage"), except a report holding a `+feature` / `-feature` sign grid, ranked at 81; `section-tables` 82 when every titled table shares its header, else 80; `indent-tree` 70 for a text outline |
+| Format-specific generic | **70–85**, default **80** | a distinctive syntax (box drawing, psql rules, dot leaders, tree glyphs, `KEY=VALUE` blocks, blank-line records …) | the other `delimited/` + `structured/` parsers at 80; `equals` 75 when ≥ 90% of lines are tight `KEY=VALUE`; `prefix-message` 72 / 80 / 84 by how much typed prefix its line grammar has (a dated timestamp or `file:line:col` 2 points, level / logger / code 1 …), less a third of the share of lines it does not explain; `help-columns` 82 (≥ 5 aligned entries) or 78. Weak-signature bespoke strategies whose detector is a shape heuristic rather than a tool-unique literal sit at or just under this default (`user-groups` 80, `pkg-config` 79). `kv-report` 70 is RESCUE ONLY — never ranked; it reports 70 when it replaces a held low-coverage claim (see "Line coverage"), except a report holding a `+feature` / `-feature` sign grid, ranked at 81, and a document sectioned by two or more `== NAME ==` banners, ranked at 83; `section-tables` 82 when every titled table shares its header, else 80; `indent-tree` 70 for a text outline |
 | General structure | **55–69**, scaled | a shape any tabular or kv output has (also `git-log`'s oneline branch, 64: a leading hex token) | `aligned-columns` 60–69 (the 40–75 header/consistency score mapped linearly); `colons` 55–60 by the share of `label: value` lines (40% → 55, 100% → 60); `numeric-lead-records` 60 |
 | Catch-all | **≤ 60 (50–55)**, scaled | line structure only | `equals` (weak) 50–55 by the share of assignment lines; `line-records` 50–55 by the share of lines at the modal token count (60% → 50, 100% → 55), 50 for a one-token-per-line list, 51 for a single line; `text-lines` **50** — ranks last, still clears provost's default commit threshold (50) |
 

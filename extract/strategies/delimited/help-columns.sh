@@ -177,7 +177,9 @@ _hc_awk () {
             if (DS[r] ~ /^[A-Za-z`"(<\[]/ && DS[r] ~ /[a-z][a-z][a-z]/) dprose++
             if (L[i] ~ /[|]|│|┃/) pipes++
         }
-        cov = int((E + Cn + Hn) * 100 / NB)
+        # (an empty or blank-only input has no line to cover: gawk and BSD awk
+        # stop on a division by zero, PV-065)
+        cov = (NB > 0) ? int((E + Cn + Hn) * 100 / NB) : 0
         if (MODE == "detect") {
             if (E < 3) { print "0 few"; exit }
             # a list of term-over-description pairs only: every term at one

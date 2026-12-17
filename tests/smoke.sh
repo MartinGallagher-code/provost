@@ -18,7 +18,8 @@ unset PROVOST_HOME PROVOST_MIN_CONFIDENCE PROVOST_RECONCILE_OVERLAP PROVOST_QUIE
       PROVOST_MANIFEST_PROFILE PROVOST_MANIFEST_STRICT PROVOST_REDACT PROVOST_ENV PROVOST_ENV_VARS \
       PROVOST_OVERSIZE PROVOST_ARTIFACT_DIR \
       PROVOST_SIGN PROVOST_SIGNING_KEY PROVOST_OPERATOR PROVOST_OBJECT_FORMAT PROVOST_ALLOWED_SIGNERS \
-      LOADEDMODULES SLURM_JOB_ID SLURM_JOBID SLURM_JOB_NODELIST SLURM_NODELIST SLURM_CLUSTER_NAME SLURM_JOB_PARTITION
+      LOADEDMODULES SLURM_JOB_ID SLURM_JOBID SLURM_JOB_NODELIST SLURM_NODELIST SLURM_CLUSTER_NAME SLURM_JOB_PARTITION \
+      NO_COLOR
 # From a non-interactive caller capture is synchronous by default anyway; pin
 # the foreground path explicitly for determinism. The async blocks below
 # override this with --async / env -u PROVOST_ASYNC.
@@ -485,7 +486,9 @@ RCWS9="$(mktemp -d)/.rmc9"
 rcx () { PROVOST_WORKSPACE="$RCWS9" "$PROVOST" "$@"; }
 rcx run --name t printf 'a b\n1 2\n' >/dev/null 2>&1   # c0001 -> t
 rcx run --name t printf 'a b\n3 4\n' >/dev/null 2>&1   # c0002 -> t
-cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; rcx rm -f --no-purge t >/dev/null 2>&1; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
+# (t.tsv taken out of git and put back untracked; the captures still record it)
+# (tgit: a commit needs an identity, which CI's git does not have)
+cp "$RCWS9/datasets/t.tsv" "$RCWS9/t.keep"; tgit "$RCWS9" rm -q datasets/t.tsv; tgit "$RCWS9" commit -qm "untrack t" >/dev/null; mv "$RCWS9/t.keep" "$RCWS9/datasets/t.tsv"
 check "rm --capture refuses over an untracked dataset it would rewrite" "uncommitted changes" "$(rcx rm -f --capture 1 2>&1 || true)"
 check "rm --capture leaves an untracked dataset as it was" "2" "$(tail -n +2 "$RCWS9/datasets/t.tsv" | wc -l | tr -d ' ')"
 # ...and untracked files are seen whatever status.showUntrackedFiles says.
@@ -860,13 +863,49 @@ check "instances lists the controlled dir" "$PROJ" "$inst_out"
 rm -f "$PROJ/.provost/CONTROLLED"
 ( cd "$PROJ" && PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control >/dev/null 2>&1 )
 check "control does not duplicate a registry entry" "1" "$(grep -c "^$PROJ	" "$GH/instances.tsv" || true)"
-# uncontrol matches the directory literally, not as a regex ('a.b' ≠ 'aXb')
+# uncontrol --forget matches the directory literally, not as a regex
+# ('a.b' ≠ 'aXb'); a plain uncontrol keeps the row, as released (PV-062)
 RX="$(mktemp -d)"; mkdir -p "$RX/a.b" "$RX/aXb"
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control "$RX/aXb" >/dev/null 2>&1
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" control "$RX/a.b" >/dev/null 2>&1
 PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" uncontrol "$RX/a.b" >/dev/null 2>&1
-check "uncontrol removes only its own directory (fixed-string match)" "$RX/aXb" "$(cat "$GH/instances.tsv")"
-check_not "uncontrol removed the released directory" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+check "uncontrol keeps the released directory's row" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+PROVOST_HOME="$GH" PROVOST_WORKSPACE="" "$PROVOST" uncontrol --forget "$RX/a.b" >/dev/null 2>&1
+check "uncontrol --forget removes only its own directory (fixed-string match)" "$RX/aXb" "$(cat "$GH/instances.tsv")"
+check_not "uncontrol --forget removed the released directory" "$RX/a.b	" "$(cat "$GH/instances.tsv")"
+# control refuses the home directory, /, a directory holding the home
+# directory, and one whose .provost is the global store (PV-049): exit 2, and
+# nothing written, not even the registry row.
+CHB="$(mktemp -d)"; CH="$CHB/home"; mkdir -p "$CH/proj"; CGH="$CH/.provost"
+ctl_rc () { HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$@"; }
+check "control refuses the home directory (exit 2)" "2" "$(ctl_rc "$CH")"
+check "...saying why" "it is the home directory" "$(cd "$CH" && HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" "$PROVOST" control 2>&1)"
+check "...and so does '~' with a symlinked home" "2" "$(ln -s "$CH" "$CHB/link"; HOME="$CHB/link" PROVOST_HOME="$CHB/link/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$CH")"
+check "control refuses / (exit 2)" "2" "$(ctl_rc /)"
+check "control refuses a directory holding the home directory (exit 2)" "2" "$(ctl_rc "$CHB")"
+check "...saying why" "it holds the home directory" "$(HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" "$PROVOST" control "$CHB" 2>&1)"
+CGS="$(mktemp -d)/shared"; mkdir -p "$CGS"
+check "control refuses the directory whose .provost is PROVOST_HOME (exit 2)" "2" \
+    "$(HOME="$CH" PROVOST_HOME="$CGS/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" control "$CGS")"
+check "...saying why" "its .provost is the global store" \
+    "$(HOME="$CH" PROVOST_HOME="$CGS/.provost" PROVOST_WORKSPACE="" "$PROVOST" control "$CGS" 2>&1)"
+check "nothing was written: no CONTROLLED, no store, no registry" "none" \
+    "$( [[ -e "$CH/.provost" || -e "$CHB/.provost" || -e "$CGS/.provost" ]] && echo written || echo none)"
+check "a project directory under the home directory is still controlled" "0" "$(ctl_rc "$CH/proj")"
+# A controlled directory's files never include key files (PV-049): .ssh/,
+# .gnupg/, the redaction key and the signing key, wherever they are.
+mkdir -p "$CH/proj/.ssh" "$CH/proj/deep/.gnupg" "$CH/proj/cfg/provost"
+echo PRIVATE > "$CH/proj/.ssh/id_x"; echo ring > "$CH/proj/deep/.gnupg/secring"
+echo rk > "$CH/proj/cfg/provost/redact.key"; echo sk > "$CH/proj/signkey"; echo keep > "$CH/proj/keep.txt"
+kf_out="$(cd "$CH/proj" && HOME="$CH" PROVOST_HOME="$CGH" PROVOST_WORKSPACE="" XDG_CONFIG_HOME="$CH/proj/cfg" \
+    PROVOST_SIGNING_KEY="$CH/proj/signkey" "$PROVOST" run cat keep.txt 2>&1)"
+kfl="$(git -C "$CH/proj/.provost" ls-tree -r --name-only files-c0001 2>&1)"
+check "a controlled directory's other files are kept" "keep.txt" "$kfl"
+check_not "...but not a file under .ssh/" ".ssh/id_x" "$kfl"
+check_not "...nor under a nested .gnupg/" "secring" "$kfl"
+check_not "...nor the redaction key" "redact.key" "$kfl"
+check_not "...nor the signing key" "signkey" "$kfl"
+check "...and the capture says so" "left 4 key file(s) out of c0001's kept files" "$kf_out"
 fi
 
 if _part core; then
@@ -961,8 +1000,9 @@ check "meta.tsv records the command's name" "command_name	mpstat" "$(lastmeta)"
 check "...and that it did not change the winner" "command_changed	no" "$(lastmeta)"
 check_not "...and no parser for another command won" "command_fit" "$(lastmeta)"
 cn_out="$(PATH="$CMDBIN:$PATH" "$PROVOST" run --sync zz-report 2>&1)"
-check "run: another command's parser still wins by a clear margin" "strategy sysstat" "$cn_out"
+check "run: a command no parser is written for leaves the content's winner" "strategy sysstat" "$cn_out"
 check "meta.tsv says the winner is written for another command" "command_fit	sysstat is a parser written for another command than zz-report" "$(lastmeta)"
+check "...and that nothing ranked it lower (PV-065)" "none is written for zz-report, so nothing ranked it lower" "$(lastmeta)"
 NST_IN="$HERE/corpus/inputs/netstat-anp.txt"
 cn_out="$("$PROVOST" run --sync --name netstat -- cat "$NST_IN" 2>&1)"
 check "run --name netstat cat FILE: netstat -anp's 7-column table" "strategy aligned-columns" "$cn_out"
@@ -1065,6 +1105,11 @@ check "a positional part of prose split into words is still declined" \
 check "PROVOST_MODEL must be 0 or 1" "2" "$(PROVOST_MODEL=2 rc_of "$PROVOST" --sync "$COV_IN")"
 check "--model is documented" "--model" "$("$PROVOST" inject --help 2>&1)"
 check "--strict-model is documented" "--strict-model" "$("$PROVOST" inject --help 2>&1)"
+check "run --help lists --context-columns (PV-067)" "--context-columns" "$("$PROVOST" run --help 2>&1)"
+check "...and every capture option it lists, the completion offers" "<>" \
+    "<$(cpo="$(sed -n 's/^ *local capopts="\(.*\)"$/\1/p' "$HERE/../completions/provost.bash")"
+       for v in run inject batch; do "$PROVOST" $v --help 2>&1; done | grep -oE -- '--[a-z][a-z-]*[a-z]' | sort -u \
+       | while read -r o; do case " $cpo --jobs --from " in *" $o "*) ;; *) printf '%s ' "$o" ;; esac; done)>"
 if command -v python3 >/dev/null 2>&1; then
     LM_IN="$HERE/benchmark/round3/inputs/005-cmake-cache-advanced-help.txt"
     LWS="$(mktemp -d)/.model"
@@ -1105,6 +1150,8 @@ if command -v python3 >/dev/null 2>&1; then
     check "...exit 4" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" rc_of "$PROVOST" --sync --strict-model "$LM_IN")"
     check "...and nothing is filed" "0" "$(find "$LWS6/captures" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
     check "PROVOST_MODEL_STRICT=1 does the same" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL=1 PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync "$LM_IN")"
+    check "...and alone, as --strict-model: it turns the model on too (PV-067)" "4" "$(PROVOST_WORKSPACE="$LWS6" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync "$LM_IN")"
+    check "...a --no-model after it still turns the model off" "0" "$(PROVOST_WORKSPACE="$(mktemp -d)/.lmstrictoff" PROVOST_LAYOUT_LM="$(mktemp -d)" PROVOST_MODEL_STRICT=1 rc_of "$PROVOST" --sync --no-model "$LM_IN")"
     check "PROVOST_MODEL_STRICT must be 0 or 1" "2" "$(PROVOST_MODEL_STRICT=2 rc_of "$PROVOST" --sync "$COV_IN")"
     check "--strict-model with no LM asked for: the trees, as --model" "strategy layout-model" \
         "$(PROVOST_WORKSPACE="$(mktemp -d)/.lmstrict0" PROVOST_LAYOUT_LM=0 "$PROVOST" --sync --strict-model "$LM_IN" 2>&1)"
@@ -2735,6 +2782,60 @@ check "help advanced has a COLUMN TYPES section" "COLUMN TYPES" "$("$PROVOST" he
 check "store --help says it checks them" "datasets/types/NAME.tsv" "$("$PROVOST" store --help)"
 fi
 
+if _part stats-engine; then
+# provost stats and the analyze engine (PV-058, PV-059): provost's own
+# columns ('#', capture, context columns) are identifiers, not data, so a
+# sorted '#' no longer makes every dataset a time series; a failed threshold
+# is shown at the default level; --save writes under the user's config
+# directory, never into provost's install tree.
+echo "== stats engine (PV-058, PV-059) =="
+SEWS="$(mktemp -d)/.stats"; SED="$(mktemp -d)"
+sep () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" "$PROVOST" "$@" 2>&1; }
+sepo () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" "$PROVOST" "$@" 2>/dev/null; }
+serc () { PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 XDG_CONFIG_HOME="$SED/xdg" rc_of "$PROVOST" "$@"; }
+printf 'v,w\n3,7\n1,9\n4,2\n' | sep --name pair >/dev/null
+printf 'v,w\n8,1\n5,6\n2,4\n' | sep --name pair >/dev/null
+check "two captures feed one dataset" "c0001 c0002" "$(tail -n +2 "$SEWS/datasets/pair.tsv" | cut -f2 | sort -u | tr '\n' ' ')"
+se_items="$(sepo stats pair --list-items)"
+check "stats: no item of its own for # or capture" "<0>" "<$(grep -cE ': (#|capture)$' <<< "$se_items" || true)>"
+check "...the data columns still get theirs" "Summary stats: v" "$se_items"
+se_all="$(sepo stats pair --all)"
+check "...# is listed as an identifier" "#: identifier (not analysed)" "$se_all"
+check "...and so is capture" "capture: identifier (not analysed)" "$se_all"
+check_not "...# is in no correlation" "#	" "$(sepo stats pair --kinds corr_matrix)"
+check_not "a sorted # does not make a time series" "Time series" "$se_all"
+check_not "...so no trend is promoted to the default report" "Trend:" "$(sepo stats pair)"
+check_not "...nor monotonicity" "Monotonicity:" "$(sepo stats pair)"
+printf '#%% host=web01 rack=r1\nv,w\n1,2\n3,4\n' | sep --name ctx --context-columns >/dev/null
+printf '#%% host=web02 rack=r2\nv,w\n5,6\n7,8\n' | sep --name ctx --context-columns >/dev/null
+check "a context column is an identifier too" "host: identifier (not analysed)" "$(sepo stats ctx --kinds col_types)"
+check "...each of them" "rack: identifier (not analysed)" "$(sepo stats ctx --kinds col_types)"
+printf 'day,load\n2026-11-01,3\n2026-11-02,5\n2026-11-03,4\n' | sep --name days >/dev/null
+check "a datetime column in time order does make a time series" "Time series: yes (day, recorded as datetime, is in time order)" "$(sepo stats days)"
+check "a failed threshold is shown at the default level" "Threshold check FAILED: v>100" "$(sepo stats pair --threshold 'v>100')"
+check "...with the column, the condition and the value" "v: min 1 is not > 100" "$(sepo stats pair --threshold 'v>100')"
+check "...exit 1" "1" "$(serc stats pair --threshold 'v>100')"
+check "an unknown column in a threshold is shown too" "Column 'nosuch' not found" "$(sepo stats pair --threshold 'nosuch>1' --kinds summary)"
+check "...exit 1" "1" "$(serc stats pair --threshold 'nosuch>1')"
+check "a passing threshold exits 0" "0" "$(serc stats pair --threshold 'v>0')"
+# --save: under $XDG_CONFIG_HOME/provost/profiles, the install tree untouched
+se_inst="$(cd "$HERE/.." && pwd)"
+se_before="$(ls -A "$se_inst/analyze/profiles" 2>/dev/null)"
+touch "$SED/marker"
+se_save="$(sep stats pair --save mine)"
+check "stats --save writes under XDG config" "$SED/xdg/provost/profiles/mine.profile" "$(ls "$SED/xdg/provost/profiles/"*.profile 2>&1)"
+check "...and says where" "Saved profile 'mine' to $SED/xdg/provost/profiles" "$se_save"
+check "...leaving the install tree's profiles as they were" "<$se_before>" "<$(ls -A "$se_inst/analyze/profiles" 2>/dev/null)>"
+check "...and nothing in the install tree changed" "<>" "<$(find "$se_inst/analyze" "$se_inst/provost" -newer "$SED/marker" -print 2>/dev/null)>"
+check "...--profile reads it back" "1. [GOOD] Dataset overview" "$(sepo stats pair --profile mine)"
+env -u XDG_CONFIG_HOME HOME="$SED/home" PROVOST_WORKSPACE="$SEWS" PROVOST_ASYNC=0 "$PROVOST" stats pair --save home >/dev/null 2>&1 || true
+check "...with no XDG_CONFIG_HOME, under ~/.config/provost/profiles" "$SED/home/.config/provost/profiles/home.profile" "$(ls "$SED/home/.config/provost/profiles/"*.profile 2>&1)"
+sep stats pair --profile-dir "$SED/own" --save own >/dev/null
+check "...--profile-dir still wins" "$SED/own/own.profile" "$(ls "$SED/own/"*.profile 2>&1)"
+check "stats --help says where profiles go" "provost/profiles" "$("$PROVOST" stats --help)"
+check "...and names --profile-dir" "--profile-dir" "$("$PROVOST" stats --help)"
+fi
+
 if _part verify; then
 # verify (PV-026): input hashes at capture, and 'provost verify'.
 VWS="$(mktemp -d)/.verify"
@@ -2869,6 +2970,13 @@ check "check-manifest --strict exits 1 when one is incomplete" "1" "$(PROVOST_WO
 check "check-manifest --strict exits 0 when all are complete" "0" "$(PROVOST_WORKSPACE="$MWS" rc_of "$PROVOST" check-manifest --strict c0001 mf)"
 check "check-manifest NAME checks the captures that fed it" "c0002 incomplete" "$(mp check-manifest noreq | sq)"
 check_not "...and only those" "c0001" "$(mp check-manifest noreq)"
+check "check-manifest 2 is capture c0002, as diff reads a bare number (PV-067)" "c0002 incomplete req" "$(mp check-manifest 2 | sq)"
+check_not "...that capture only" "c0001" "$(mp check-manifest 2)"
+check "check-manifest 9 names the capture the store lacks" "no such capture in the store: c0009" "$(mp check-manifest 9)"
+MWS2="$(mktemp -d)/.mws2"
+PROVOST_WORKSPACE="$MWS2" "$PROVOST" --name 77 "$MD/plain.txt" >/dev/null 2>&1
+check "...a dataset named with digits only is still found when there is no such capture" "c0001" \
+    "$(PROVOST_WORKSPACE="$MWS2" "$PROVOST" check-manifest 77 2>&1)"
 check "check-manifest --profile proposal uses that profile's names" "rvtm_id" "$(mp check-manifest --profile proposal c0001)"
 # a store's own profile, and PROVOST_MANIFEST_PROFILE
 printf 'host\trun\tyes\tthe host\n' > "$MWS/manifest-profile.tsv"
@@ -2899,7 +3007,47 @@ check "batch --strict-manifest skips the input missing a key" "noreq.txt: the ru
 check "...files the rest" "1 input(s)" "$out"
 check "...and exits 1" "rc=1" "$out"
 check "PROVOST_MANIFEST_STRICT must be 0 or 1 (exit 2)" "2" "$(PROVOST_MANIFEST_STRICT=x PROVOST_WORKSPACE="$MWS" rc_of "$PROVOST" ls)"
+# PV-060: when the strict check happens, and what a refusal keeps
+nlog () { mp log | grep -c '^c[0-9]'; }
+n0="$(nlog)"
+out="$(mp run --strict-manifest --name sr sh -c 'touch "$1/ran"; printf "a,b\n1,2\n"' sh "$MD"; echo "rc=$?")"
+check "run --strict-manifest checks the keys before the command starts" "lacks required key(s): req, test, test.version, build.commit, sut -- not run (--strict-manifest)" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...the command was never started" "no" "$([[ -e "$MD/ran" ]] && echo yes || echo no)"
+check "...and nothing is filed" "$n0" "$(nlog)"
+check "...it says how to give the keys" "give them with --manifest FILE" "$out"
+out="$(mp run --strict-manifest --manifest "$MD/m.txt" --name sr sh -c 'touch "$1/ran"; printf "a,b\n1,2\n"' sh "$MD"; echo "rc=$?")"
+check "run --strict-manifest with every key in --manifest runs the command" "yes" "$([[ -e "$MD/ran" ]] && echo yes || echo no)"
+check "...and files it (exit 0)" "rc=0" "$out"
+check_not "...without a warning" "lacks required" "$out"
+n0="$(nlog)"
+out="$(mp run --strict-manifest --manifest "$MD/m.txt" --name sr2 printf '#%% req=\na,b\n1,2\n'; echo "rc=$?")"
+check "a key the command's own prologue leaves empty is refused after the run" "lacks required key(s): req -- not filed (--strict-manifest); the output is kept, held in 'unsorted'" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...the output is kept: one capture more" "$((n0 + 1))" "$(nlog)"
+check "...held in unsorted" "queued in 'unsorted'" "$out"
+hid="$(mp log | tail -n 1 | awk '{print $1}')"
+check "...meta.tsv records why" "held	the run manifest (profile default) lacks required key(s): req (--strict-manifest)" "$(cat "$MWS/captures/$hid/meta.tsv")"
+check "...not parsed: strategy none" "strategy	none" "$(cat "$MWS/captures/$hid/meta.tsv")"
+check "...and provost source gives the output back" "1,2" "$(mp source "$hid")"
+check "triage lists it, with the reason" "lacks required key(s): req (--strict-manifest)" "$(mp triage)"
+out="$(cat "$MD/noreq.txt" | mp --strict-manifest --name piped; echo "rc=$?")"
+check "piped input a strict manifest refuses is kept, held in unsorted" "the output is kept, held in 'unsorted'" "$out"
+check "...exit 1" "rc=1" "$out"
+check "...in its own capture" "$((n0 + 2))" "$(nlog)"
+out="$(PROVOST_MANIFEST_STRICT=1 mp --no-strict-manifest --name ns "$MD/noreq.txt"; echo "rc=$?")"
+check "--no-strict-manifest under PROVOST_MANIFEST_STRICT=1 still checks, as a warning" "lacks required key(s): req -- filed anyway" "$out"
+check "...and files it (exit 0)" "rc=0" "$out"
+out="$(PROVOST_MANIFEST_STRICT=1 mp --name ns2 "$MD/noreq.txt"; echo "rc=$?")"
+check "PROVOST_MANIFEST_STRICT=1 alone still refuses a FILE" "not captured (--strict-manifest)" "$out"
+printf 'req\trun\tyes\n' > "$MD/three.tsv"
+printf 'req\trun\tyes\tthe requirement\n' > "$MD/four.tsv"
+check "a profile line of three fields (no description) is read" "c0001 complete" "$(mp check-manifest --profile "$MD/three.tsv" c0001 | sq)"
+check "...and one of four" "c0001 complete" "$(mp check-manifest --profile "$MD/four.tsv" c0001 | sq)"
+printf 'req\trun\n' > "$MD/two.tsv"
+check "a two-field line is refused, and the message says what is optional" "want KEY<TAB>run|post<TAB>yes|no, then optionally <TAB>description and <TAB>env" "$(mp check-manifest --profile "$MD/two.tsv")"
 check "check-manifest --help" "usage: provost check-manifest" "$(mp check-manifest --help)"
+check "run --help says when the strict check happens" "Checked" "$(mp run --help)"
 fi
 
 if _part redact; then
@@ -3631,9 +3779,11 @@ check "...the archive still has it, and verifies" "verify: no findings" "$(lp ar
 check "prune needs --policy: there is no default retention (exit 2)" "2" "$(lrc prune)"
 check "...and says so" "provost has no retention of its own" "$(lp prune)"
 printf 'dataset=t keep-forever\n' > "$LT/bad1"
-check "a policy line with an unknown word is refused, by line (exit 2)" "line 1: 'keep-forever' is not keep-days=N or keep-last=N" "$(lp prune --policy "$LT/bad1")"
+check "a policy line with an unknown word is refused, by line" "line 1: 'keep-forever' is not keep-days=N or keep-last=N" "$(lp prune --policy "$LT/bad1")"
+check "...a bad policy file exits 1, as a bad manifest profile does, not 2 (PV-067)" "1" "$(lrc prune --policy "$LT/bad1")"
 printf '# nothing\n\n' > "$LT/bad2"
 check "a policy with no rules is refused" "has no rules" "$(lp prune --policy "$LT/bad2")"
+check "...(exit 1)" "1" "$(lrc prune --policy "$LT/bad2")"
 printf 'disks keep-days=1\n' > "$LT/bad3"
 check "a rule must start with a selector" "a rule starts with dataset=NAME" "$(lp prune --policy "$LT/bad3")"
 cat > "$LT/policy" <<'POLICY'
@@ -4099,6 +4249,488 @@ check "mutation: the mutant has the plain traps" "trap 'exit 130' INT; trap 'exi
 IRWS7="$(mktemp -d)/.ir7"
 ir_out="$(PROVOST_WORKSPACE="$IRWS7" own_pg "$IRMUT/provost" run --name ip "$IRB/fping" INT 2>&1; echo "rc=$?")"
 check "mutation: with the plain traps an interrupted run files nothing" "no captures yet" "$(PROVOST_WORKSPACE="$IRWS7" "$IRMUT/provost" log 2>&1)"
+fi
+
+if _part symlink; then
+# provost run through a symlink (a hand install on PATH) reads VERSION from
+# the script's real directory, and records that number in a new store (PV-050).
+SLD="$(mktemp -d)"; ln -s "$PROVOST" "$SLD/provost"; ln -s "$SLD/provost" "$SLD/provost2"
+SLV="$(cat "$HERE/../VERSION")"
+check "--version through a symlink prints VERSION" "provost $SLV" "$("$SLD/provost" --version | head -n 1)"
+check "...and through a chain of two" "provost $SLV" "$("$SLD/provost2" --version | head -n 1)"
+check "...and found on PATH by name" "provost $SLV" "$(PATH="$SLD:$PATH" provost2 --version | head -n 1)"
+SLWS="$(mktemp -d)/.sl"
+printf 'a b\n1 2\n3 4\n' | PROVOST_WORKSPACE="$SLWS" "$SLD/provost2" >/dev/null 2>&1 || true
+check "a store made through a symlink records the real version" "store model $SLV)" "$(cat "$SLWS/.provostrc" 2>&1)"
+check_not "...not the fallback" "0.0.0-unknown" "$(cat "$SLWS/.provostrc" 2>&1)"
+# A copy shipped without VERSION still says so with the fallback.
+SLM="$(mktemp -d)"
+for f in extract analyze transform lib; do ln -s "$HERE/../$f" "$SLM/$f"; done
+cp "$PROVOST" "$SLM/provost"
+check "a copy with no VERSION reports the fallback" "provost 0.0.0-unknown" "$("$SLM/provost" --version | head -n 1)"
+fi
+
+if _part group-modes; then
+# A group-shared store (umask 002) stays group-readable when provost rewrites
+# a store file through a temporary file (PV-051): the reconcile, the #_K
+# rename of an old dataset, rm's provenance prune, annotate and rm --capture.
+GMWS="$(mktemp -d)/.gm"
+gm () { ( umask 002; PROVOST_WORKSPACE="$GMWS" "$PROVOST" "$@" ); }
+gm_mode () { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+gm run --name free printf '              total   used   free   shared   buff/cache   available\nMem:  15943   2456   9876   123   3610   13234\n' >/dev/null 2>&1
+gm run --name free printf '              total   used   free\nMem:  16000   3050   8500\n' >/dev/null 2>&1
+check "the reconcile happened (one dataset)" "1" "$(ls "$GMWS/datasets" | grep -c '^free')"
+check "a reconciled dataset keeps mode 664 under umask 002" "664" "$(gm_mode "$GMWS/datasets/free.tsv")"
+printf 'name,#\nether1,0\n' | gm --sync --name hash >/dev/null 2>&1
+sed -i '1s/#_2$/#/' "$GMWS/datasets/hash.tsv"
+tgit "$GMWS" add -A >/dev/null 2>&1; tgit "$GMWS" commit -qm "an old dataset with two # columns" >/dev/null 2>&1
+printf 'name,#\nether3,2\n' | gm --sync --name hash >/dev/null 2>&1
+check "the #_K rename happened" "#	capture	n	name	#_2" "$(head -1 "$GMWS/datasets/hash.tsv")"
+check "a dataset given #_K keeps mode 664 under umask 002" "664" "$(gm_mode "$GMWS/datasets/hash.tsv")"
+gm annotate c0001 note=x >/dev/null 2>&1
+check "annotations.txt is mode 664 under umask 002" "664" "$(gm_mode "$GMWS/captures/c0001/annotations.txt")"
+gm annotate c0001 note=y >/dev/null 2>&1
+check "...and stays so when annotate rewrites it" "664" "$(gm_mode "$GMWS/captures/c0001/annotations.txt")"
+gm rm -f hash >/dev/null 2>&1
+check "rm took the dataset" "no" "$([[ -f "$GMWS/datasets/hash.tsv" ]] && echo yes || echo no)"
+check "provenance.tsv keeps mode 664 when rm prunes it" "664" "$(gm_mode "$GMWS/provenance.tsv")"
+gm rm -f --capture c0002 >/dev/null 2>&1
+check "rm --capture rewrote free, keeping c0001" "9876" "$(cat "$GMWS/datasets/free.tsv")"
+check_not "...taking c0002's rows" "c0002" "$(cut -f2 "$GMWS/datasets/free.tsv")"
+check "...and free.tsv is still mode 664" "664" "$(gm_mode "$GMWS/datasets/free.tsv")"
+# A file of a stricter mode keeps it: the helper copies the old mode.
+chmod 640 "$GMWS/provenance.tsv"
+gm run --name other printf 'a b\n1 2\n' >/dev/null 2>&1
+gm rm -f other >/dev/null 2>&1
+check "a rewrite keeps a file's own mode (640)" "640" "$(gm_mode "$GMWS/provenance.tsv")"
+fi
+
+if _part no-store; then
+# Commands that can do nothing in an empty store refuse when there is none,
+# and create nothing (PV-057): a mistyped PROVOST_WORKSPACE or a cd into the
+# wrong directory used to leave an empty store behind.
+for c in "restore latest" "restore c0001" prev next "rm c0001" "rm --capture c0001" "annotate c0001 k=v" \
+         files "search x" diff "source 1" "source c0001"; do
+    NSH="$(mktemp -d)"
+    # shellcheck disable=SC2086
+    ns_out="$(cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" $c 2>&1; echo "rc=$?")"
+    check "'$c' with no store exits 1" "rc=1" "$ns_out"
+    check "...saying there is no store" "no store at $NSH/.provost" "$ns_out"
+    check "...and creates none" "none" "$([[ -e "$NSH/.provost" ]] && echo made || echo none)"
+done
+NSW="$(mktemp -d)/typo/.provost"
+check "a PROVOST_WORKSPACE that does not exist is not made by restore" "none" \
+    "$(PROVOST_WORKSPACE="$NSW" "$PROVOST" restore latest >/dev/null 2>&1; [[ -e "$NSW" ]] && echo made || echo none)"
+# Commands that write a capture still create it.
+NSH="$(mktemp -d)"
+printf 'a b\n1 2\n' | (cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" >/dev/null 2>&1)
+check "piped input still creates the store" "made" "$([[ -d "$NSH/.provost/.git" ]] && echo made || echo none)"
+check "...and restore then works" "restored workspace to latest" \
+    "$(cd "$NSH" && env -u PROVOST_WORKSPACE -u PROVOST_HOME HOME="$NSH" "$PROVOST" restore latest 2>&1)"
+fi
+
+if _part step-batch; then
+# prev and next step through every capture of a batch, one at a time: a
+# batch's captures share one commit, so the id brought up is kept (PV-054).
+SBWS="$(mktemp -d)/.sb"; SBD="$(mktemp -d)"
+printf 'a b\n1 2\n' > "$SBD/b1.txt"; printf 'x y\n3 4\n' > "$SBD/b2.txt"; printf 'p q\n5 6\n' > "$SBD/b3.txt"
+sb () { local o; o="$(PROVOST_WORKSPACE="$SBWS" "$PROVOST" "$@" 2>&1 || true)"; printf '%s\n' "${o%%$'\n'*}"; }
+PROVOST_WORKSPACE="$SBWS" "$PROVOST" run printf 'k v\n1 2\n' >/dev/null 2>&1
+PROVOST_WORKSPACE="$SBWS" "$PROVOST" batch "$SBD/b1.txt" "$SBD/b2.txt" "$SBD/b3.txt" >/dev/null 2>&1
+check "the batch's captures share one commit" "$(git -C "$SBWS" rev-parse capture-c0002)" "$(git -C "$SBWS" rev-parse capture-c0004 2>&1)"
+check "prev from the latest brings up c0003" "brought up c0003" "$(sb prev)"
+check "...then c0002" "brought up c0002" "$(sb prev)"
+check "...then c0001" "brought up c0001" "$(sb prev)"
+check "...and stops at the first" "already at the first capture (c0001)" "$(sb prev)"
+check "next brings up c0002" "brought up c0002" "$(sb next)"
+check "...then c0003" "brought up c0003" "$(sb next)"
+check "...then c0004" "brought up c0004" "$(sb next)"
+check "...then returns to the latest" "restored workspace to latest" "$(sb next)"
+check "next at the latest says so" "already at the latest" "$(sb next)"
+sb restore c0003 >/dev/null
+check "restore of a batch capture is the one next steps from" "brought up c0004" "$(sb next)"
+sb restore c0004 >/dev/null
+check "...and the one prev steps from" "brought up c0003" "$(sb prev)"
+check "the id is kept in the git dir, not the tracked tree" "" "$(git -C "$SBWS" status --porcelain 2>&1)"
+sb restore latest >/dev/null
+check "restore latest forgets it" "none" "$([[ -e "$SBWS/.git/provost-restored" ]] && echo kept || echo none)"
+fi
+
+if _part diff-search; then
+# diff leaves provost's n out wherever it sits: context columns come before
+# it, so a row inserted at the top diffs as one added row (PV-063).
+DFWS="$(mktemp -d)/.df"
+df_in () { PROVOST_WORKSPACE="$DFWS" "$PROVOST" --sync "$@" >/dev/null 2>&1; }
+printf '#%% host=n01\nNAME VAL\na 1\nb 2\nc 3\n' | df_in --context-columns --name t
+printf '#%% host=n01\nNAME VAL\nz 0\na 1\nb 2\nc 3\n' | df_in --context-columns --name t
+check "the dataset has a context column before n" "#	capture	host	n	NAME	VAL" "$(head -n 1 "$DFWS/datasets/t.tsv")"
+dfo="$(PROVOST_WORKSPACE="$DFWS" "$PROVOST" diff t 2>&1)"
+check "diff with context columns shows exactly one added row" "+ n01	z	0" "$dfo"
+check "...and no removed row" "0" "$(grep -c '^  - ' <<< "$dfo" || true)"
+check "...one added row only" "1" "$(grep -c '^  + ' <<< "$dfo" || true)"
+check "...and counts the rest the same" "(3 rows the same)" "$dfo"
+check_not "...with n out of the header" "	n	" "$(sed -n 's/^    //p' <<< "$dfo")"
+printf 'n v\n5 6\n7 8\n' | df_in --name nn
+printf 'n v\n5 6\n9 8\n' | df_in --name nn
+dfo="$(PROVOST_WORKSPACE="$DFWS" "$PROVOST" diff nn 2>&1)"
+check "a data column called n is compared (provost's is _n)" "+ 9	8" "$dfo"
+check "...beside the rows the same" "(1 row the same)" "$dfo"
+# search reports a pattern git grep rejects (exit 2, git's message), takes a
+# basic regular expression (-E an extended one), and --output honours the
+# dataset names (PV-064).
+SRWS="$(mktemp -d)/.sr"
+printf 'a b\nv 2\nw 3\n' | PROVOST_WORKSPACE="$SRWS" "$PROVOST" --sync --name t1 >/dev/null 2>&1
+printf 'c d\nv 9\n' | PROVOST_WORKSPACE="$SRWS" "$PROVOST" --sync --name t2 >/dev/null 2>&1
+sr () { PROVOST_WORKSPACE="$SRWS" "$PROVOST" search "$@" 2>&1; echo "rc=$?"; }
+check "a bad pattern exits 2" "rc=2" "$(sr '[')"
+check "...with git's message" "Invalid regular expression" "$(sr '[')"
+check_not "...not 'no match'" "no dataset rows match" "$(sr '[')"
+check "...under --output too" "rc=2" "$(sr --output '[')"
+check "a real empty result still says so, exit 0" "no dataset rows match 'zzz'.
+rc=0" "$(sr zzz)"
+check "the pattern is basic: v|w matches nothing" "no dataset rows match 'v|w'" "$(sr 'v|w')"
+check "...v\\|w matches both" "t1 (2 rows)" "$(sr 'v\|w' t1)"
+check "-E takes an extended one" "t1 (2 rows)" "$(sr -E 'v|w' t1)"
+check "an unknown dataset name is an error" "no such dataset: nosuch" "$(sr v nosuch)"
+sro="$(sr --output v t1)"
+check "--output NAME searches only that dataset's captures" "c0001 2 v 2" "$(sq <<< "$sro")"
+check_not "...not the others'" "c0002" "$sro"
+check "--output refuses an unknown dataset" "no such dataset: nosuch" "$(sr --output v nosuch)"
+check "search --help says the pattern is a basic regular expression" "basic regular expression" "$("$PROVOST" search --help)"
+fi
+
+if _part launchers; then
+# run looks through the cluster launchers to name the dataset after the job
+# step's tool (PV-053). Stand-ins print a table whatever they are given: the
+# name does not depend on what the launcher runs.
+LCB="$(mktemp -d)"
+for l in srun salloc mpirun mpiexec orterun pdsh; do
+    printf '#!/bin/sh\nprintf "NODE LOAD\\nn01 0.5\\nn02 0.7\\n"\n' > "$LCB/$l"; chmod +x "$LCB/$l"
+done
+LCWS="$(mktemp -d)/.lc"
+lc () { PATH="$LCB:$PATH" PROVOST_WORKSPACE="$LCWS" "$PROVOST" run "$@" 2>&1; }
+check "srun -N2 -p batch TOOL files under TOOL" "dataset 'ior'" "$(lc srun -N2 -p batch ior -w -t 1m)"
+check "srun --ntasks 4 --partition=gpu TOOL" "dataset 'stream'" "$(lc srun --ntasks 4 --partition=gpu stream)"
+check "mpirun -np 4 TOOL" "dataset 'osu_bw'" "$(lc mpirun -np 4 osu_bw)"
+check "mpiexec -n 4 --hostfile h TOOL" "dataset 'xhpl'" "$(lc mpiexec -n 4 --hostfile h xhpl)"
+check "mpirun --mca KEY VALUE (two values) TOOL" "dataset 'osu_latency'" "$(lc mpirun --mca btl self -np 2 osu_latency)"
+check "salloc -N2 mpirun -np 4 TOOL (nested)" "dataset 'hpcg'" "$(lc salloc -N2 mpirun -np 4 hpcg)"
+check "orterun -np 2 nice -n 5 TOOL (a wrapper inside)" "dataset 'dgemm'" "$(lc orterun -np 2 nice -n 5 dgemm)"
+check "pdsh is not looked through (each line carries the host)" "dataset 'pdsh'" "$(lc pdsh -w n01,n02 uptime)"
+check "run --help names the launchers" "srun/salloc/mpirun/mpiexec" "$("$PROVOST" run --help)"
+fi
+
+if _part export-meta; then
+# A redacted export does not put meta.tsv's own record through the secret
+# rules (PV-052): a capture that had password= scrubbed keeps "redacted
+# password=1", and the export counts only the secrets it found itself.
+EMD="$(mktemp -d)"; EMWS="$EMD/.em"
+printf 'password=hunter2\nuser=bob\n' > "$EMD/s.txt"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" run --name cfg cat "$EMD/s.txt" >/dev/null 2>&1
+check "the capture scrubbed the password" "redacted	password=1" "$(cat "$EMWS/captures/c0001/meta.tsv")"
+printf 'domain = example.invalid\nkey = %s/k\n' "$EMD" > "$EMD/p.policy"
+em_out="$(PROVOST_WORKSPACE="$EMWS" "$PROVOST" export --redact "$EMD/p.policy" "$EMD/out.bundle" 2>&1)"
+check "the export counts no secret of its own" "0 secret(s) scrubbed" "$em_out"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" import "$EMD/out.bundle" "$EMD/imp" >/dev/null 2>&1
+check "the exported meta.tsv says what the source's says" "redacted	password=1" "$(cat "$EMD/imp/captures/c0001/meta.tsv" 2>&1)"
+check_not "...not a scrubbed record" "[REDACTED:password]" "$(cat "$EMD/imp/captures/c0001/meta.tsv" 2>&1)"
+check "the imported copy verifies" "verify: no findings" "$(PROVOST_WORKSPACE="$EMD/imp" "$PROVOST" verify 2>&1)"
+# A user's text in meta.tsv is still scrubbed: a secret in the command line.
+PROVOST_WORKSPACE="$EMWS" PROVOST_REDACT=0 "$PROVOST" run --name t2 echo password=hunter2 >/dev/null 2>&1 || true
+check "(the capture kept the secret in its command)" "hunter2" "$(cat "$EMWS/captures/c0002/meta.tsv")"
+em_out="$(PROVOST_WORKSPACE="$EMWS" "$PROVOST" export --redact "$EMD/p.policy" "$EMD/out2.bundle" 2>&1)"
+PROVOST_WORKSPACE="$EMWS" "$PROVOST" import "$EMD/out2.bundle" "$EMD/imp2" >/dev/null 2>&1
+check_not "a secret in a capture's command is still scrubbed" "hunter2" "$(cat "$EMD/imp2/captures/c0002/meta.tsv" 2>&1)"
+check "...in place" "[REDACTED:password]" "$(cat "$EMD/imp2/captures/c0002/meta.tsv" 2>&1)"
+check "...and counted" "secret(s) scrubbed" "$em_out"
+check_not "...the count is not zero" " 0 secret(s) scrubbed" "$em_out"
+fi
+
+if _part batch-inputs; then
+# batch refuses an input it cannot read, by name and before filing anything,
+# as it does a missing one; and an input of nothing but '#%' prologue lines
+# is empty, for batch, FILE and piped input alike (PV-055).
+BID="$(mktemp -d)"; BIWS="$BID/.bi"
+printf 'a b\n1 2\n' > "$BID/one.txt"; printf 'c d\n3 4\n' > "$BID/two.txt"
+mkdir "$BID/adir"; mkfifo "$BID/fifo" 2>/dev/null || true
+bi () { PROVOST_WORKSPACE="$BIWS" "$PROVOST" "$@" 2>&1; echo "rc=$?"; }
+bi_out="$(bi batch "$BID/one.txt" "$BID/adir" "$BID/two.txt")"
+check "a directory in a batch is refused by name" "not a regular file: $BID/adir -- nothing was captured." "$bi_out"
+check "...exit 1" "rc=1" "$bi_out"
+check_not "...not with bash's own error" "line " "$bi_out"
+check "...and nothing was filed" "no captures yet" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>&1)"
+if [[ -p "$BID/fifo" ]]; then
+    check "a FIFO in a batch is refused the same way" "not a regular file: $BID/fifo" "$(bi batch "$BID/one.txt" "$BID/fifo")"
+fi
+if [[ "$(id -u)" != 0 ]]; then
+    printf 'e f\n5 6\n' > "$BID/locked.txt"; chmod 000 "$BID/locked.txt"
+    bi_out="$(bi batch "$BID/one.txt" "$BID/locked.txt" "$BID/two.txt")"
+    check "an unreadable file in a batch is refused by name" "cannot read: $BID/locked.txt -- nothing was captured." "$bi_out"
+    check "...exit 1" "rc=1" "$bi_out"
+    check "...and nothing was filed" "no captures yet" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>&1)"
+    check "provost FILE refuses it too" "cannot read: $BID/locked.txt" "$(bi "$BID/locked.txt")"
+    chmod 644 "$BID/locked.txt"
+fi
+printf '#%% host=n01\n#%% rack=r1\n\n' > "$BID/pro.txt"
+bi_out="$(bi batch "$BID/pro.txt" "$BID/one.txt")"
+check "a prologue-only input in a batch is skipped with a note" "pro.txt: nothing but '#%' prologue lines -- nothing captured." "$bi_out"
+check "...the others are filed" "batch: 1 input(s) -> capture c0001, one commit; 1 empty." "$bi_out"
+check_not "...nothing goes to unsorted" "unsorted" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" ls 2>&1)"
+check "provost FILE of prologue only captures nothing" "nothing but '#%' prologue lines" "$(bi "$BID/pro.txt")"
+check "piped prologue only captures nothing" "nothing but '#%' prologue lines" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" < "$BID/pro.txt" 2>&1)"
+check "run printing prologue only captures nothing" "nothing but '#%' prologue lines" "$(bi run cat "$BID/pro.txt")"
+check "...and the store still holds one capture" "1" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>/dev/null | grep -c '^c0')"
+check "a prologue with data under it is still captured" "ok c0002" "$(printf '#%% host=n01\na b\n1 2\n' | bi --sync)"
+fi
+
+if _part held; then
+# A held capture (PV-056): a no-match's strategy is 'none', not its
+# confidence; meta.tsv records why it was held (held), triage and 'show
+# unsorted' show that, and the message is a warning --silent still shows.
+HDWS="$(mktemp -d)/.hd"
+hd () { PROVOST_WORKSPACE="$HDWS" "$PROVOST" "$@"; }
+hd_out="$(printf '\000\001\002\n' | hd --sync 2>&1)"
+check "a no-match is held" "c0001: no-match — queued in 'unsorted'" "$hd_out"
+check "...its strategy is none, not 0" "strategy	none" "$(cat "$HDWS/captures/c0001/meta.tsv")"
+check "...and log shows none" "none" "$(hd log 2>/dev/null | awk '$1 == "c0001" { print $4 }')"
+check "...meta.tsv says why it was held" "held	no-match" "$(cat "$HDWS/captures/c0001/meta.tsv")"
+printf 'just words\n' | hd --sync --min-confidence 101 >/dev/null 2>&1
+check "a low-confidence hold records its reason" "held	low-confidence (50<101)" "$(cat "$HDWS/captures/c0002/meta.tsv")"
+printf 'Volume   Files   Size   Status\nvol-a    12      1.0    OK\nvol-b    13      2.0    OK\nvol-c    14      3.0    WARN\nvol-d    15      4.0    OK\nvol-e    16      5.0    OK\nvol-f    17      6.0    OK\n\nElapsed time:   01:00:12\nExit code:      0\nNext run:       2026-07-12 01:00\nOperator name:  ops team\nPool name:      main pool\nRetention:      7 days\n' \
+    | hd --sync --no-auto-multi >/dev/null 2>&1
+check "a quality-gate hold records its reason" "held	low-coverage (" "$(cat "$HDWS/captures/c0003/meta.tsv" 2>&1)"
+check "a filed capture records none" "" "$(printf 'a b\n1 2\n' | hd --sync >/dev/null 2>&1; grep '^held' "$HDWS/captures/c0004/meta.tsv" || true)"
+hdt="$(hd triage 2>/dev/null)"
+check "triage shows why each was held" "held" "$(head -n 1 <<< "$hdt")"
+check "...a no-match's reason" "no-match" "$(grep c0001 <<< "$hdt")"
+check "...a low-confidence one's" "low-confidence (50<101)" "$(grep c0002 <<< "$hdt")"
+check "show unsorted adds held as the last column" "#	capture	raw	held" "$(hd show unsorted --tsv 2>/dev/null | head -n 1)"
+check "...with the reason" "c0002	just words\n	low-confidence (50<101)" "$(hd show unsorted --tsv 2>/dev/null)"
+check "--silent still shows a held capture" "queued in 'unsorted'" "$(printf 'x\n' | hd --silent --sync --min-confidence 101 2>&1)"
+check "...so does PROVOST_QUIET=1" "queued in 'unsorted'" "$(printf 'y\n' | PROVOST_QUIET=1 hd --sync --min-confidence 101 2>&1)"
+check "a held capture still exits 0" "0" "$(printf 'z\n' | PROVOST_WORKSPACE="$HDWS" rc_of "$PROVOST" --sync --min-confidence 101)"
+fi
+
+if _part bookkeeping; then
+echo "== the store's own records (PV-061): import counts, rm's meta, archive verify, disposal, migration =="
+BK="$(mktemp -d)"; BWS="$BK/.bk"
+bp () { PROVOST_WORKSPACE="$BWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+bsha () { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | awk '{ print $1 }'; }
+bval () { awk -F'\t' -v k="$2" '$1 == k { print substr($0, length(k) + 2) }' "$1"; }
+printf 'a,b\n1,2\n' | bp --name t >/dev/null                                    # c0001 t
+bp export "$BK/s.bundle" >/dev/null
+check "import counts the datasets, not their column types" "(1 dataset(s), 1 capture(s))" \
+    "$(PROVOST_WORKSPACE="" "$PROVOST" import "$BK/s.bundle" "$BK/imp" 2>&1)"
+# rm of one dataset of a --multi capture: every meta.tsv key that names it
+printf 'Linux 5.15.0-91-generic (host01) \t07/07/2026 \t_x86_64_\t(8 CPU)\n\navg-cpu:  %%user   %%nice %%system %%iowait  %%steal   %%idle\n           4.21    0.00    1.83    0.42    0.00   93.54\n\nDevice            r/s     w/s     rkB/s     wkB/s   rrqm/s   wrqm/s   %%rrqm   %%wrqm  r_await  w_await\nsda             12.34    8.91   1024.50    512.30     0.42     1.83    3.29   17.03     0.84     1.20\nsdb              3.21    2.10    256.40    128.20     0.10     0.45    3.02   17.65     0.62     0.95\n' > "$BK/multi.txt"
+bp --multi --name io "$BK/multi.txt" >/dev/null                                 # c0002 io.*
+m2="$BWS/captures/c0002/meta.tsv"
+ds2="$(bval "$m2" dataset)"; first2="${ds2%%,*}"
+check "a --multi capture records each dataset's coverage" "$first2:" "$(bval "$m2" dataset_coverage)"
+bp rm -f "$first2" >/dev/null
+check "rm keeps the capture that still feeds another dataset" "yes" "$([[ -f "$m2" ]] && echo yes)"
+check_not "...drops the dataset from dataset_coverage" "$first2:" "$(bval "$m2" dataset_coverage)"
+check_not "...and from dataset_consistency" "$first2:" "$(bval "$m2" dataset_consistency)"
+check_not "...and from dataset_rows" "$first2:" "$(bval "$m2" dataset_rows)"
+check_not "...and from dataset" ",$first2," ",$(bval "$m2" dataset),"
+check "...and records it as removed" "$first2" "$(bval "$m2" removed_datasets)"
+check "...the counts still agree: one coverage per dataset" \
+    "$(bval "$m2" dataset | tr ',' '\n' | grep -c .)" "$(bval "$m2" dataset_coverage | tr ',' '\n' | grep -c .)"
+bp --multi --name io2 "$BK/multi.txt" >/dev/null                                # c0003 io2.*
+m3="$BWS/captures/c0003/meta.tsv"
+ds3="$(bval "$m3" dataset)"; first3="${ds3%%,*}"
+out="$(bp rm -f --no-purge "$first3")"
+check "rm --no-purge rewrites the capture's record too" "removed_datasets	$first3" "$(cat "$m3")"
+check_not "...dataset_coverage no longer names it" "$first3:" "$(bval "$m3" dataset_coverage)"
+check_not "...nor dataset" ",$first3," ",$(bval "$m3" dataset),"
+check "...and says so" "now record the dataset(s) as removed" "$out"
+IFS=',' read -r -a rest3 <<< "$(bval "$m3" dataset)"
+bp rm -f --no-purge "${rest3[@]}" >/dev/null
+check "rm --no-purge of every dataset it fed keeps the capture" "yes" "$([[ -f "$m3" ]] && echo yes)"
+check "...with an empty dataset" "<>" "<$(bval "$m3" dataset)>"
+check "...every removed name recorded" "$(printf '%s\n' "$ds3" | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)" \
+    "$(bval "$m3" removed_datasets | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
+check "...and log shows it as removed" "(removed)" "$(bp log | grep '^c0003')"
+check "provost source still gives its input back" "sdb" "$(bp source c0003)"
+# archive verify checks each capture's record against the bundle
+bp archive --to "$BK/ar" --before 2100-01-01 --dataset t >/dev/null
+vout="$(bp archive verify "$BK/ar")"
+check "archive verify checks each capture's ts, dataset and input hash" "each one's ts, dataset and input hash as its meta.tsv records" "$vout"
+# bedit DIR FIELD VALUE -- set captures.tsv's FIELD on its first capture, and
+# its sum, so only the record itself is wrong
+bedit () { rm -rf "$BK/$1"; cp -R "$BK/ar" "$BK/$1"; chmod -R u+w "$BK/$1"
+    awk -F'\t' -v OFS='\t' -v f="$2" -v v="$3" 'NR == 2 { $f = v } { print }' "$BK/$1/captures.tsv" > "$BK/x" && mv "$BK/x" "$BK/$1/captures.tsv"
+    h="$(bsha < "$BK/$1/captures.tsv")"
+    awk -v h="$h" 'substr($0, 67) == "captures.tsv" { $0 = h "  captures.tsv" } { print }' "$BK/$1/SHA256SUMS" > "$BK/x" && mv "$BK/x" "$BK/$1/SHA256SUMS"; }
+bedit ar-ts 2 1999-01-01T00:00:00Z
+out="$(bp archive verify "$BK/ar-ts"; echo "rc=$?")"
+check "archive verify finds an edited ts in captures.tsv" "c0001: captures.tsv says it was taken at 1999-01-01T00:00:00Z" "$out"
+check "...with the sums still matching" "SHA256SUMS: all" "$out"
+check "...exit 1" "rc=1" "$out"
+bedit ar-ds 3 nope
+check "archive verify finds an edited dataset" "c0001: captures.tsv says it fed nope, its meta.tsv in the bundle t" "$(bp archive verify "$BK/ar-ds")"
+bedit ar-in 6 "$(printf '0%.0s' $(seq 64))"
+check "archive verify finds an edited input_sha256" "c0001: captures.tsv's input_sha256 is not the one its meta.tsv in the bundle records" "$(bp archive verify "$BK/ar-in")"
+# a disposal names the directory the kept copy is in, not today's
+printf 'a b\n1 2\n3 4\n5 6\n7 8\n' > "$BK/big.txt"
+PROVOST_ARTIFACT_DIR="$BK/art" PROVOST_MAX_INPUT=12 bp --name big "$BK/big.txt" >/dev/null
+check "...(the capture kept its input in PROVOST_ARTIFACT_DIR)" "$BK/art/" "$(bval "$BWS/captures/c0004/meta.tsv" raw_artifact)"
+printf 'dataset=big keep-days=1\n' > "$BK/pol"
+out="$(bp prune --policy "$BK/pol" --as-of 2100-01-01 --yes)"
+check "a disposal names the directory the kept copy is in" "left in place in $BK/art (outside git" "$out"
+check_not "...not today's artifact directory" "$BWS.artifacts" "$out"
+# the migration commit names the steps that ran, and the datasets rewritten
+MG="$(mktemp -d)/.mig"
+printf 'a,b\n1,2\n' | PROVOST_WORKSPACE="$MG" PROVOST_ASYNC=0 "$PROVOST" --name t >/dev/null 2>&1
+awk -F'\t' -v OFS='\t' 'NR == 1 { print $0, "total_entries"; next } { print $0, 1 }' "$MG/datasets/t.tsv" > "$MG/x" && mv "$MG/x" "$MG/datasets/t.tsv"
+rm -f "$MG/.store_format"
+tgit "$MG" add -A >/dev/null 2>&1; tgit "$MG" commit -qm "simulate a format-1 store" >/dev/null 2>&1
+printf 'a,b\n3,4\n' | PROVOST_WORKSPACE="$MG" PROVOST_ASYNC=0 "$PROVOST" --name u >/dev/null 2>&1
+msub="$(tgit "$MG" log --format=%s | grep 'store maintenance')"
+check "the migration's subject names the dataset rewrite that ran" "dropped total_entries from the datasets" "$msub"
+check "...and the format it moved from" "store format 4 (was 1)" "$msub"
+check_not "...and not the steps that did not run" "capture counter" "$msub"
+check "its body names the datasets rewritten" "dropped total_entries from the datasets: t.tsv" \
+    "$(tgit "$MG" log --format=%B | sed -n '/store maintenance/,/^capture /p')"
+fi
+
+if _part controlled-records; then
+echo "== controlled directories (PV-062): released, named stores, the context hash limit =="
+CR="$(mktemp -d)"; CRH="$CR/home"; mkdir -p "$CR/proj" "$CRH"
+crp () { HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+( cd "$CR/proj" && echo one > f.txt && crp control >/dev/null )
+check "a controlled directory is listed" "yes" "$(crp instances | grep "$CR/proj")"
+out="$(crp uncontrol "$CR/proj")"
+check "uncontrol says the directory stays in the list" "'provost instances' lists it as released" "$out"
+check "after uncontrol, instances lists the directory as released" "released" "$(crp instances | grep "$CR/proj")"
+check "...its data is kept" "yes" "$([[ -d "$CR/proj/.provost/.git" ]] && echo yes)"
+out="$(crp uncontrol --forget "$CR/proj")"
+check "uncontrol --forget drops it from the list" "forgot" "$out"
+check_not "...instances no longer lists it" "$CR/proj" "$(crp instances)"
+check "...and keeps its data" "yes" "$([[ -d "$CR/proj/.provost/.git" ]] && echo yes)"
+check "uncontrol --forget of a directory never listed is an error" "1" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="" rc_of "$PROVOST" uncontrol --forget "$CR")"
+check "uncontrol --help names --forget" "--forget" "$(crp uncontrol --help)"
+# a store named by PROVOST_WORKSPACE that has CONTROLLED keeps the run files
+mkdir -p "$CR/p2"; echo two > "$CR/p2/g.txt"
+( cd "$CR/p2" && crp control >/dev/null )
+out="$(printf 'a,b\n1,2\n' | HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" PROVOST_ASYNC=0 "$PROVOST" --name t 2>&1)"
+check "a capture into a controlled store named by PROVOST_WORKSPACE keeps the run files" "g.txt" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" "$PROVOST" files c0001 2>&1)"
+check "...doctor names it as controlled" "controlled: $CR/p2" \
+    "$(HOME="$CRH" PROVOST_HOME="$CRH/.provost" PROVOST_WORKSPACE="$CR/p2/.provost" "$PROVOST" doctor 2>&1)"
+# the context manifest hashes files up to PROVOST_FILES_MAX_SIZE
+head -c 2097152 /dev/zero > "$CR/p2/big.bin"
+( cd "$CR/p2" && printf 'a,b\n3,4\n' | PROVOST_FILES_MAX_SIZE=4194304 crp --name t >/dev/null )
+check "a 2 MiB file is hashed in the context manifest when PROVOST_FILES_MAX_SIZE is 4 MiB" \
+    "$(printf 'big.bin\t2097152\t')" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+check_not "...not skipped" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+( cd "$CR/p2" && printf 'a,b\n5,6\n' | crp --name t >/dev/null )
+check "...and skipped above the 1 MiB default" "(skipped)" "$(grep '^big.bin' "$CR/p2/.provost/context/manifest.tsv")"
+fi
+
+if _part terminal; then
+echo "== what provost prints on a terminal (PV-066) =="
+TM="$(mktemp -d)"; TWS="$TM/.tws"
+tp () { PROVOST_WORKSPACE="$TWS" PROVOST_ASYNC=0 "$PROVOST" "$@" 2>&1; }
+# ttyrun ARGS... -- ARGS run with stdin, stdout and stderr on a terminal; what it printed
+ttyrun () { python3 -c 'import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+out = b""
+while True:
+    try: b = os.read(fd, 4096)
+    except OSError: break
+    if not b: break
+    out += b
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf-8", "replace"))' "$@"; }
+tp run --name t printf 'a b\n1 2\n' >/dev/null
+esc="$(printf '\033')"
+check "on a terminal, provost colours its messages" "yes" \
+    "$(ttyrun env PROVOST_WORKSPACE="$TWS" "$PROVOST" ls -l t 2>&1 | grep -q "$esc" && echo yes || echo no) $(ttyrun env PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+check "NO_COLOR turns the colour off" "no" \
+    "$(ttyrun env NO_COLOR=1 PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+check "...and so does NO_COLOR with any other value" "no" \
+    "$(ttyrun env NO_COLOR=x PROVOST_WORKSPACE="$TWS" "$PROVOST" uncontrol "$TM" 2>&1 | grep -q "$esc" && echo yes || echo no)"
+# the headings of log, ls and instances follow PROVOST_QUIET
+check "log's heading is shown" "ID     WHEN" "$(tp log)"
+check_not "...and not under PROVOST_QUIET=1" "WHEN" "$(PROVOST_QUIET=1 tp log)"
+check "...the rows still are" "c0001" "$(PROVOST_QUIET=1 tp log)"
+check_not "ls's heading is not shown under PROVOST_QUIET=1" "ROWS" "$(PROVOST_QUIET=1 tp ls)"
+check_not "...nor ls -l's" "COLUMNS" "$(PROVOST_QUIET=1 tp ls -l)"
+check_not "...nor instances'" "CONTROLLED_AT" "$(PROVOST_QUIET=1 PROVOST_HOME="$TM/h" tp instances; mkdir -p "$TM/p"; PROVOST_HOME="$TM/h" PROVOST_WORKSPACE="" "$PROVOST" control "$TM/p" >/dev/null 2>&1; PROVOST_QUIET=1 PROVOST_HOME="$TM/h" PROVOST_WORKSPACE="" "$PROVOST" instances 2>&1)"
+# log's columns are as wide as their longest value: every row lines up
+tp run --name a-dataset-with-a-long-name printf 'h1 h2 h3\nx  y  z\nxx yy zz\n' >/dev/null
+lg="$(tp log)"
+check "log lines every row up under its heading" "1" \
+    "$(awk 'NR == 1 { c = index($0, "COMMAND"); next } { print (substr($0, c, 6) == "printf") }' <<< "$lg" | sort -u | tr -d '\n')"
+check "...the long strategy and dataset in full" "a-dataset-with-a-long-name" "$lg"
+# the watchdog's kill prints provost's own message, and no job notice from bash
+cat > "$TM/vdeaf" <<'EOF'
+#!/usr/bin/env bash
+trap '' INT TERM
+echo "a b"; echo "1 2"
+kill -INT -- "-$(ps -o pgid= -p $$ | tr -d ' ')"
+while :; do sleep 0.1; done
+EOF
+chmod +x "$TM/vdeaf"
+wd_out="$(PROVOST_WORKSPACE="$TM/.wd" PROVOST_INTERRUPT_GRACE=1 own_pg "$PROVOST" run --name deaf "$TM/vdeaf" 2>&1; echo "rc=$?")"
+check "a command deaf to SIGTERM too is stopped, and what it printed filed" "rc=130" "$wd_out"
+check "...provost says what it did" "so it was sent SIGTERM" "$wd_out"
+check_not "...and bash prints no job notice" "Killed" "$wd_out"
+# --plugin-dir=DIR, as every option takes both forms
+mkdir -p "$TM/plug"
+check "--plugin-dir=DIR works" "plugin_dir	$TM/plug" \
+    "$(printf 'a,b\n1,2\n' | tp --plugin-dir="$TM/plug" --name pd >/dev/null; cat "$TWS/captures/$(ls "$TWS/captures" | sort | tail -1)/meta.tsv")"
+check "--plugin-dir= with nothing is a usage error (exit 2)" "2" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" --plugin-dir= x.txt)"
+# command_fit says when the detection was reused, not ranked. lsblk has
+# parsers of its own, none of which reads mpstat's output: sysstat, written
+# for another command, wins by the margin (a command with no parser at all,
+# zz-report in core, ranks nothing lower).
+CFB="$(mktemp -d)"; CFW="$TM/.cf"
+printf '#!/bin/sh\ncat "%s"\n' "$HERE/corpus/inputs/mpstat.txt" > "$CFB/lsblk"; chmod +x "$CFB/lsblk"
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run lsblk >/dev/null 2>&1
+PATH="$CFB:$PATH" PROVOST_WORKSPACE="$CFW" PROVOST_ASYNC=0 "$PROVOST" run lsblk >/dev/null 2>&1
+check "a ranked winner written for another command: it won by the margin" "another command than lsblk; it won by the margin" "$(cat "$CFW/captures/c0001/meta.tsv")"
+check "...a reused detection says so, not that it won" "the detection was reused, not ranked" "$(cat "$CFW/captures/c0002/meta.tsv")"
+check "...(it was reused)" "detection	reused" "$(cat "$CFW/captures/c0002/meta.tsv")"
+# --help anywhere is answered on a store newer than this provost
+echo 99 > "$TWS/.store_format"
+check "show NAME --help is answered on a newer store" "usage: provost show" "$(tp show t --help)"
+check "...with exit 0" "0" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" show t --help)"
+check "run --sync --help too" "usage: provost run" "$(tp run --sync --help)"
+check "a command's own --help is not provost's: still refused (exit 3)" "3" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" run echo --help)"
+check "...and a plain read still is" "3" "$(PROVOST_WORKSPACE="$TWS" rc_of "$PROVOST" ls)"
+check "help ALIAS gives the command's help" "usage: provost source" "$(tp help src)"
+check "...delete is rm" "usage: provost rm" "$(tp help delete)"
+fi
+
+if _part extract-readme; then
+# extract/README.md's strategy counts are the tree's (PV-067): they went stale
+# and disagreed with each other, so the README is held to the tree here.
+XR="$HERE/../extract/README.md"; XS="$HERE/../extract/strategies"
+xn=0; xg=0; xd=0; xl=""
+for xdir in "$XS"/*/; do
+    xc="$(find "$xdir" -maxdepth 1 -name '*.sh' -type f | wc -l | tr -d ' ')"
+    (( xc > 0 )) || continue
+    xb="$(basename "$xdir")"; xd=$((xd + 1)); xn=$((xn + xc))
+    [[ "$xb" == delimited || "$xb" == structured ]] && xg=$((xg + xc))
+    xl+="$xb $xc"$'\n'
+done
+check "the tree has strategies to count" "yes" "$( (( xn > 200 && xd > 10 )) && echo yes)"
+check "extract/README.md's table: strategies, category dirs and generic parsers" \
+    "the $xn format-detection strategies, in $xd category dirs ($xg generic format parsers" "$(cat "$XR")"
+xpara="$(awk '/^## Strategy count/ { f = 1; next } /^## / { f = 0 } f' "$XR" | tr '\n' ' ')"
+check "...its Strategy count section: the total" "$xn strategy files" "$xpara"
+xlist="$(sed -e 's/.*wc -l`)://' -e 's/Re-count.*//' <<< "$xpara")"
+check "...the directories it lists add up to the total" "$xn in $xd" \
+    "$(grep -oE '[a-z]+ [0-9]+' <<< "$xlist" | awk '{ s += $2; n++ } END { print s " in " n }')"
+while read -r xb xc; do
+    [[ -n "$xb" ]] || continue
+    check "...$xb: $xc" "yes" "$(grep -qE "(^|[:,]) $xb $xc[,.]" <<< "$xlist" && echo yes)"
+done <<< "$xl"
 fi
 
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then

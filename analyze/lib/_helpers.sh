@@ -8,8 +8,7 @@
 ## String utilities, escaping, delimiter detection, and common helpers.
 ##
 ## Reads:  (varies per helper; inputs are function arguments)
-##         emit_summary kind_filter analysis_list (read by _will_keep_kind)
-## Writes: AWK_ISMISSING (module-level definition)
+## Writes: AWK_ISMISSING AWK_FULLNUM (module-level definitions)
 ################################################################################
 
 err () {
@@ -22,47 +21,14 @@ warn () {
 }
 
 ################################################################################
-## ENV-126: filter-aware computation gate
-##
-## Returns 0 (true) iff the caller should compute / report items of `kind`.
-## A `run_*` analysis function should call this early and `return 0` on a
-## false answer to skip its expensive work. Output for any *un*-filtered
-## run is byte-identical to the no-skip pipeline.
-##
-## Conservative-by-default: if any signal makes us uncertain whether the
-## kind would be kept, we say yes. Skipping is purely an optimisation;
-## a false negative prints stale data, which is the worst-case failure.
-##
-## Skip-eligible scenarios:
-##   - User passed `--kinds K1,K2,...` and `kind` is not in the list.
-##
-## Always-run scenarios (anything that could need every kind's globals):
-##   - `EF_FILTER_SKIP=0` escape hatch (regression-test toggle).
-##   - `--summary` is on — `run_summary_verdict` reads from every kind.
-##   - `--analysis-list 1,2,...` (selecting by item id requires all
-##     items to exist before the post-pass picker runs).
-##   - `--mode benchmark|monitor` — modes rewrite tags after analyses
-##     run; without knowing the post-rewrite tag we can't safely skip.
+## PV-059: there is no filter-aware computation gate any more. ENV-126 skipped
+## the group-summary, Cramer's V and correlation analyses when --kinds left
+## their items out, but items are numbered as they are made, so every item
+## after a skipped one changed its number with --kinds (the data quality
+## score was 18 in a full report and 17 under --kinds quality_score). Every
+## analysis now runs, and the filters only choose which items are printed,
+## so an item's number is the same whatever --kinds, --tags or --good keep.
 ################################################################################
-_will_keep_kind () {
-    local kind="$1"
-    # Escape hatch.
-    [[ "${EF_FILTER_SKIP:-1}" == "0" ]] && return 0
-    # --summary needs everything (run_summary_verdict reads from every kind).
-    [[ "${emit_summary:-0}" == "1" ]] && return 0
-    # Numeric `--analysis-list` picks items by id post-hoc.
-    [[ -n "${analysis_list:-}" ]] && return 0
-    # No --kinds filter → keep everything (tag-only filters and mode
-    # rewrites operate over the full kind set; skipping the awks here
-    # would mask items the user might still want).
-    [[ -z "${kind_filter:-}" ]] && return 0
-    # --kinds is set: skip iff the kind is not listed.
-    local k
-    for k in ${kind_filter//,/ }; do
-        [[ "$kind" == "$k" ]] && return 0
-    done
-    return 1
-}
 
 normalize_list () {
     echo "$1" | tr ',' ' ' | tr -s ' ' | sed 's/^ *//;s/ *$//'
@@ -93,6 +59,19 @@ detect_delim () {
 # Inject into AWK blocks with: awk "$AWK_ISMISSING" '...'
 AWK_ISMISSING='function ismissing(v) {
     return (v=="" || v=="NA" || v=="N/A" || v=="null" || v=="NULL" || v=="NaN" || v=="nan" || v=="None" || v=="none" || v=="-" || v=="." || v=="#N/A")
+}'
+
+# PV-058: shared AWK function giving a number's full value as text: an
+# integer exactly as it was read (so 1234567890123 is not %g's 1.23457e+12,
+# and an integer past 2^53 keeps every digit), anything else in the shortest
+# %.15g / %.16g / %.17g form that reads back as the same double (8.3 stays
+# 8.3). Min and max go through it, since thresholds compare them.
+AWK_FULLNUM='
+function fullnum(s,   x, r, p) {
+    if (s ~ /^-?[0-9]+$/) return s
+    x = s + 0
+    for (p = 15; p <= 17; p++) { r = sprintf("%." p "g", x); if (r + 0 == x) return r }
+    return r
 }'
 
 json_escape () {

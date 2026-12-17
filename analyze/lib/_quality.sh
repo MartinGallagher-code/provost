@@ -135,6 +135,10 @@ run_suggested_drops () {
         local col_name="${COL_NAMES[$((i-1))]}"
         local reasons=""
 
+        # An identifier is not data to drop (PV-058): a context column left
+        # blank by the captures that had none is not "missing".
+        [[ "${COL_TYPE[$((i-1))]}" == "identifier" ]] && continue
+
         # Zero variance
         if [[ "${COL_TYPE[$((i-1))]}" == "numeric" ]]; then
             local std_val="${COL_STD[$((i-1))]}"
@@ -194,6 +198,8 @@ run_suggested_drops () {
         if [[ -n "$dup_raw" ]]; then
             local ci cj
             while IFS=',' read -r ci cj; do
+                # (identifiers repeat one another -- one run, one host -- by design)
+                [[ "${COL_TYPE[$((ci-1))]}" == "identifier" || "${COL_TYPE[$((cj-1))]}" == "identifier" ]] && continue
                 drop_body+="${COL_NAMES[$((cj-1))]}: duplicate of ${COL_NAMES[$((ci-1))]}"$'\n'
                 drop_found=1
             done <<< "$dup_raw"

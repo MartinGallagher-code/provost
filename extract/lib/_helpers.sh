@@ -817,31 +817,49 @@ preprocess_input_text () {
         fi
     fi
 
-    # Interspersed `== section ==` banner lines (apptainer inspect's
-    # `== labels ==` / `== runscript ==`) are pure section decoration — drop a
-    # line delimited by EXACTLY-two-equals runs (`== word ==`). Longer runs
-    # (`=== SET ===`, `====== JOB MAP ======`) are GROUP-LABEL banners that the
-    # embedded-table / kv-under-group parsers legitimately consume, so the
-    # exact-`==` shape is the discriminator. Gated on the byte pair.
+    # Interspersed `== section ==` banner lines — a line delimited by
+    # EXACTLY-two-equals runs (`== word ==`). Longer runs (`=== SET ===`,
+    # `====== JOB MAP ======`) are GROUP-LABEL banners that the embedded-table
+    # / kv-under-group parsers legitimately consume, so the exact-`==` shape is
+    # the discriminator. Gated on the byte pair.
+    #   - ONE such line is a title, decoration: it is dropped (kube-bench's
+    #     `== Summary ==` between its checks, tinymembench's framed header).
+    #   - TWO OR MORE section the document (apptainer inspect's `== labels ==`
+    #     / `== runscript ==`): they are KEPT (PV-065). Dropping them lost
+    #     every section's name, and nothing in the dataset said which rows came
+    #     from which section, while the coverage still said 100%. kv-report
+    #     reads such a document and carries each banner's name down a
+    #     `section` column (see its strategy_detect).
+    local _bn=0
     if _pp_in '== '; then
-        _PP_OK=0
         if (( ${#text} > _FR_BIG_BYTES )); then
-            # BIG: the loop below in one awk pass (the sentinel keeps every
+            # BIG: the loop below in awk passes (the sentinel keeps every
             # trailing newline, so exactly one is dropped, as below)
-            _banner_out="$(cat <<< "$text" | awk '
-                !/^[ \t\n\v\f\r]*==[ \t\n\v\f\r]+[A-Za-z0-9][^=]*[ \t\n\v\f\r]+==[ \t\n\v\f\r]*$/'; printf .)"
-            _banner_out="${_banner_out%.}"
-            text="${_banner_out%$'\n'}"
-            _banner_out=""
+            _bn="$(cat <<< "$text" | awk '
+                /^[ \t\n\v\f\r]*==[ \t\n\v\f\r]+[A-Za-z0-9][^=]*[ \t\n\v\f\r]+==[ \t\n\v\f\r]*$/ { n++ }
+                END { print n + 0 }')"
+            if (( _bn < 2 )); then
+                _PP_OK=0
+                _banner_out="$(cat <<< "$text" | awk '
+                    !/^[ \t\n\v\f\r]*==[ \t\n\v\f\r]+[A-Za-z0-9][^=]*[ \t\n\v\f\r]+==[ \t\n\v\f\r]*$/'; printf .)"
+                _banner_out="${_banner_out%.}"
+                text="${_banner_out%$'\n'}"
+                _banner_out=""
+            fi
         else
         _banner_out=""
         while IFS= read -r _bl; do
             if [[ "$_bl" =~ ^[[:space:]]*==[[:space:]]+[A-Za-z0-9][^=]*[[:space:]]+==[[:space:]]*$ ]]; then
+                _bn=$((_bn + 1))
                 continue
             fi
             _banner_out+="$_bl"$'\n'
         done <<< "$text"
-        text="${_banner_out%$'\n'}"
+        if (( _bn < 2 )); then
+            _PP_OK=0
+            text="${_banner_out%$'\n'}"
+        fi
+        _banner_out=""
         fi
     fi
 

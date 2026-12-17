@@ -9,12 +9,13 @@ source "$SCRIPT_DIR/helpers.sh"
 echo "=== Time-Series Promotion Tests ==="
 
 test_timeseries_auto_detect () {
-    # trees.csv has Index column that is perfectly sorted ascending
-    # So trend/monotonicity should auto-promote to GOOD
+    # trees.csv has an Index column that is perfectly sorted ascending. It
+    # used to make the rows a time series; since PV-058 a sorted column is
+    # not enough (every provost dataset's '#' is sorted): nothing promotes.
     local output
     output=$(run_mda --tags GOOD "$SAMPLES_DIR/trees.csv" 2>/dev/null)
-    assert_contains "$output" "Trend: Index" "auto-detected timeseries should promote Index trend to GOOD"
-    assert_contains "$output" "Monotonicity: Index" "auto-detected timeseries should promote Index monotonicity to GOOD"
+    assert_not_contains "$output" "Trend: Index" "a sorted Index alone must not promote its trend"
+    assert_not_contains "$output" "Monotonicity: Index" "a sorted Index alone must not promote its monotonicity"
 }
 
 test_timeseries_flag_promotes () {

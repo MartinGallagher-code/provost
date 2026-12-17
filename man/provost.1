@@ -1,4 +1,4 @@
-.TH PROVOST 1 "2026-12-17" "provost 2.28.2" "User Commands"
+.TH PROVOST 1 "2026-12-17" "provost 2.29.0" "User Commands"
 .SH NAME
 provost \- turn command output into data
 .SH SYNOPSIS
@@ -53,7 +53,7 @@ generic parse whose columns are under \fIN\fR% type-consistent goes to the
 .BI --plugin-dir " DIR"
 Add an extra strategy directory to detection (or \fBPROVOST_PLUGIN_DIR\fR), so
 a wrapping project's strategies compete without being symlinked into
-\fI~/.config/provost/strategies\fR.
+\fI${XDG_CONFIG_HOME:-~/.config}/provost/strategies\fR.
 .TP
 .B --multi
 File every dataset the input holds (or \fBPROVOST_MULTI=1\fR).
@@ -83,8 +83,14 @@ Check the input's run manifest against profile \fIP\fR as it is filed (a
 A missing required key is a warning.
 .TP
 .BR --strict-manifest ", " --no-strict-manifest
-Refuse to file a capture whose run manifest lacks a required key (exit 1;
-in \fBbatch\fR, that input is not captured). Or \fBPROVOST_MANIFEST_STRICT=1\fR.
+Refuse to file a capture whose run manifest lacks a required key (exit 1).
+\fBrun\fR checks the keys \fB--manifest\fR and \fB--env\fR give before it
+starts the command, and a missing one refuses the run with the command never
+started; a key still missing once the command has run keeps its output, held
+in \fBunsorted\fR with the reason. Piped input is held the same way; a
+\fIFILE\fR (and a \fBbatch\fR input) is not captured. Or
+\fBPROVOST_MANIFEST_STRICT=1\fR, under which \fB--no-strict-manifest\fR
+still checks the keys, as a warning.
 .TP
 .BR --env ", " --env=modules ", " --no-env
 Record where the capture was taken in its \fB#%\fR prologue: the host,
@@ -109,7 +115,8 @@ learned layout model and file its table when it passes the same gate (or
 .B --strict-model
 \fB--model\fR, and when the layout LM asked for does not load, fail (exit 4,
 nothing filed) instead of letting the decision trees label in its place (or
-\fBPROVOST_MODEL_STRICT=1\fR). See \fBLAYOUT MODEL\fR.
+\fBPROVOST_MODEL_STRICT=1\fR). The model runs only on an input segmenting did
+not file, so only there can this fail. See \fBLAYOUT MODEL\fR.
 .TP
 .BR --templates ", " --no-templates
 Apply a parsing template written for this tool, by hand or by Claude, stored
@@ -224,7 +231,8 @@ refused. With no \fIcmd\fR, list the commands listened on.
 Stop capturing \fIcmd\fR.
 .TP
 .B source \fI#N\fR|\fIid\fR
-Show the original captured input behind dataset row \fI#N\fR, or behind
+Show the original captured input behind dataset row \fI#N\fR (a bare \fIN\fR is
+row \fIN\fR too, not capture c\fIN\fR), or behind
 capture \fIid\fR (\fBc0007\fR, \fBcapture-c0007\fR, \fBlatest\fR) with its details; a
 capture the store is not checked out at is read from its commit.
 For a truncated capture it re-hashes the whole input kept outside git and
@@ -240,17 +248,30 @@ be read back later. The directory's \fI.gitignore\fR is honoured, and a file
 over \fBPROVOST_FILES_MAX_SIZE\fR bytes is only listed. Each run's files commit
 has the previous run's as its parent, so plain git shows the directory's
 history across runs (\fBgit log --stat files-c0007\fR in \fIdir/.provost\fR).
+The files are kept as they are: the secret scrub applies to captured output,
+not to them. Anything under a \fI.ssh\fR or \fI.gnupg\fR directory, provost's
+redaction key and the signing key (\fBPROVOST_SIGNING_KEY\fR) are never kept,
+and the capture says how many it left out.
+\fBcontrol\fR refuses (exit 2, writing nothing) the home directory, \fI/\fR, a
+directory that holds the home directory, and a directory whose \fI.provost\fR
+would be the global store (\fBPROVOST_HOME\fR): control a project directory
+instead.
 .TP
 .B files \fR[\fIid\fR] [\fIpath\fR] [\fB--to\fR \fIdir\fR]
 A controlled directory's files as capture \fIid\fR kept them (default: the
 latest capture that kept any): list them (size, path), print \fIpath\fR, or
 write them all out into \fIdir\fR, a new or empty directory.
 .TP
-.B uncontrol \fR[\fIdir\fR]
-Release a controlled directory (its data is kept).
+.B uncontrol \fR[\fB--forget\fR] [\fIdir\fR]
+Release a controlled directory (its data is kept): captures run in it go to
+the global store again, and \fBinstances\fR lists it as \fBreleased\fR.
+\fB--forget\fR also drops it from that list (a released directory, or one
+that is gone, can be forgotten too); its data is still kept: delete
+\fIdir\fR\fB/.provost\fR to remove it for good.
 .TP
 .B instances
-List controlled directories.
+List controlled directories, and whether each is active: \fByes\fR,
+\fBreleased\fR or \fBgone\fR (no store there any more).
 .TP
 .B export \fR[\fB--redact\fR \fIpolicy\fR] [\fIfile\fR]
 Bundle the whole store (datasets + capture commits) into a portable file.
@@ -326,11 +347,13 @@ Alias: \fBfind\fR.
 .B diff \fR[\fINAME\fR] [\fIa\fR [\fIb\fR]] [\fB--\fR \fIpath\fR...]
 What changed between capture \fIa\fR and capture \fIb\fR: per dataset, the
 rows only \fIa\fR filed (\fB-\fR) and only \fIb\fR filed (\fB+\fR),
-compared without \fB#\fR, \fBcapture\fR and \fBn\fR, and a count of the rows
-both have; and, when both kept a controlled directory's files, which files
+compared without \fB#\fR, \fBcapture\fR and \fBn\fR wherever they sit
+(context columns come before \fBn\fR, and are compared as data), and a count
+of the rows both have; and, when both kept a controlled directory's files, which files
 changed (with \fIpath\fR: their full diff). Default: the last two captures,
 or \fINAME\fR's last two; \fIa\fR alone is compared with the capture before
-it.
+it. A capture is \fBc0007\fR, \fB7\fR, \fBlatest\fR or \fBlatest~1\fR: a bare
+number is a capture here, not a row.
 .TP
 .B rm [\fB-f\fR|\fB--yes\fR] [\fB--no-purge\fR] \fINAME\fR...
 Delete one or more datasets. Removes each named dataset file, prunes its rows
@@ -393,7 +416,17 @@ does not, 2 when it cannot be tried. See \fBTEMPLATES\fR and
 Statistics on a dataset (\fB--all\fR for every analysis). The column types
 recorded at capture say which columns are numeric (\fBinteger\fR and
 \fBdecimal\fR) and which categorical; a \fBmixed\fR column, and every
-column of a dataset with none recorded, is guessed.
+column of a dataset with none recorded, is guessed. provost's own columns
+(\fB#\fR, the capture column and context columns) are identifiers, listed
+but never analysed (\fB--id-columns\fR \fIlist\fR adds more); the rows are a
+time series only when a datetime or time-named column, or the one
+\fB--time-column\fR names, is in time order (\fB--timeseries\fR says so
+outright). \fB--threshold\fR \fIspec\fR may be repeated (every one must
+pass); one that fails, or cannot be read, is always shown, and the exit
+status is 1. Item numbers stay the same whatever \fB--kinds\fR or
+\fB--tags\fR leave out. \fB--save\fR and \fB--profile\fR keep profiles in
+\fI${XDG_CONFIG_HOME:-~/.config}/provost/profiles\fR (\fB--profile-dir\fR
+for another directory). Min and max print at full precision.
 .TP
 .B triage
 Show the low-confidence / unmatched bucket, raw input decoded to text
@@ -401,7 +434,9 @@ Show the low-confidence / unmatched bucket, raw input decoded to text
 .TP
 .B check-manifest \fR[\fB--profile\fR \fIP\fR] [\fB--post\fR] [\fB--strict\fR] [\fIID\fR|\fINAME\fR...]
 List each capture (every one, those named, or those that fed dataset
-\fINAME\fR) with the required run-manifest keys its prologue and annotations
+\fINAME\fR; a bare number is a capture, as for \fBdiff\fR, unless the store
+has no capture of that number and a dataset of that name) with the required
+run-manifest keys its prologue and annotations
 lack or leave empty. \fB--post\fR checks the post-run keys too;
 \fB--strict\fR exits 1 if any capture is incomplete. See \fBRUN MANIFEST\fR.
 .TP
@@ -527,7 +562,7 @@ policy is \fIKEY\fB = \fIVALUE\fR lines (\fB#\fR lines are comments):
 .TP
 .B key = \fIfile\fR
 The key, the file's first line, 32 characters or more (default:
-\fI~/.config/provost/redact.key\fR, made at random when it does not exist).
+\fI${XDG_CONFIG_HOME:-~/.config}/provost/redact.key\fR, made at random when it does not exist).
 It may not be inside the store, and never goes into an export.
 .TP
 .BR "ipv4 = yes" | no ", " "ipv6 = yes" | no
@@ -558,7 +593,8 @@ A run manifest is a \fB#%\fR prologue with agreed key names, so a result can be
 traced to the requirement it tests, the build it measured and the run that
 produced it. A profile names the keys, one a line:
 \fIkey\fR, \fBrun\fR or \fBpost\fR (known at run time, or decided after it),
-\fByes\fR or \fBno\fR (required), and a description. provost ships
+\fByes\fR or \fBno\fR (required), then, optionally, a description and an
+\fIenv\fR reading. provost ships
 \fIextract/manifests/default.tsv\fR (\fBreq\fR, \fBtest\fR,
 \fBtest.version\fR, \fBbuild.commit\fR, \fBbuild.sha256\fR,
 \fBbuild.toolchain\fR, \fBsched.job\fR, \fBrun.id\fR, \fBsut\fR,
@@ -567,7 +603,7 @@ produced it. A profile names the keys, one a line:
 The profile is the one named by \fB--profile\fR / \fB--manifest-profile\fR,
 else \fBPROVOST_MANIFEST_PROFILE\fR, else the store's own
 \fImanifest-profile.tsv\fR, else \fBdefault\fR; a \fINAME\fR is looked up in
-\fI~/.config/provost/manifests\fR and then in provost's own
+\fI${XDG_CONFIG_HOME:-~/.config}/provost/manifests\fR and then in provost's own
 \fIextract/manifests\fR. A value holding spaces is double-quoted:
 \fB#% build.toolchain="gcc 13.2"\fR. Nothing is checked unless a profile is
 asked for.
@@ -597,7 +633,11 @@ them.
 through the wrappers \fBsudo\fR, \fBdoas\fR, \fBenv\fR (with its
 \fIVAR\fR=\fIval\fR arguments), \fBnice\fR, \fBionice\fR, \fBnohup\fR,
 \fBtime\fR, \fBcommand\fR, \fBexec\fR, \fBstdbuf\fR and \fBtimeout\fR (with its
-duration) and their options; \fBxargs\fR is not a wrapper. So
+duration), and the cluster launchers \fBsrun\fR, \fBsalloc\fR, \fBmpirun\fR,
+\fBmpiexec\fR and \fBorterun\fR, and their options; \fBxargs\fR is not a
+wrapper, and \fBpdsh\fR and \fBclush\fR are not looked through (their output
+carries each host): name their datasets with \fB--name\fR, which also tells
+the engine what the output is. So
 .B provost run sudo df -h
 files into \fBdf\fR. Injected input is named after the winning parser (e.g.
 \fBcsv\fR, \fBfree\fR, \fBaligned-columns\fR). \fB--name\fR overrides both.
@@ -621,15 +661,18 @@ the parsers that recognised it. \fBprovost run\fR \fICMD\fR (and
 command \(em its name is the command or starts with \fICOMMAND\fB-\fR, or its
 \fB## Commands:\fR header lists it; a \fIhints.tsv\fR row whose tool is the
 command likewise \(em ranks 15 points higher; one written for another command
-ranks 20 points lower, so it wins only by a clear margin. Generic parsers rank
-as they would anyway. \fB--name\fR and a batch file's \fINAME\fR may be only
+ranks 20 points lower, so it wins only by a clear margin; a command no parser
+and no \fIhints.tsv\fR row is written for ranks nothing lower. Generic parsers
+rank as they would anyway. \fB--name\fR and a batch file's \fINAME\fR may be only
 a label, so they are a hint (\fB--command-hint\fR): a parser written for the
 name ranks higher, nothing lower (with \fBrun\fR, only when the command is a
-relay). A relay (\fBcat\fR, \fBecho\fR, \fBprintf\fR, \fBssh\fR, a shell, \fBgrep\fR, \fBsort\fR ...)
-names no format and is ignored, as is piped input with no \fB--name\fR. The
+relay). A relay (\fBcat\fR, \fBecho\fR, \fBprintf\fR, \fBssh\fR, a shell, \fBgrep\fR,
+\fBsort\fR, a launcher such as \fBsrun\fR, \fBmpirun\fR or \fBpdsh\fR ...) names no
+format and is ignored, as is piped input with no \fB--name\fR. The
 capture's \fImeta.tsv\fR records \fBcommand_name\fR, \fBcommand_changed\fR
 (whether the name changed which parser ranked first) and, when the winner is a
-parser written for another command, \fBcommand_fit\fR.
+parser written for another command, \fBcommand_fit\fR (it won by the margin,
+nothing ranked it lower, or the detection was reused).
 .SH LINE COVERAGE
 A capture reports its \fIcoverage\fR: the share of the input's non-blank lines
 that reached the dataset (shown after the confidence and recorded as
@@ -705,8 +748,11 @@ or declined, and why), \fBlabeller\fR (\fBlm\fR, \fBtrees\fR, or
 an installed \fBprovost-model\fR package (with \fBtorch\fR or without). When
 one is asked for and does not load (no weights, no \fBtorch\fR, a broken model),
 provost prints one warning per run naming the cause and the trees label, or,
-under \fB--strict-model\fR, stops with exit status 4 and files nothing. It needs \fBpython3\fR (no packages) and declines
-inputs over 600 lines; only held captures pay for it.
+under \fB--strict-model\fR (or \fBPROVOST_MODEL_STRICT=1\fR, which turns the model
+on too), stops with exit status 4 and files nothing. The model is asked only
+when segmenting did not file the input: a capture segmenting files never
+reaches it, so \fB--strict-model\fR cannot fail on one. It needs \fBpython3\fR
+(no packages) and declines inputs over 600 lines; only held captures pay for it.
 .SH TEMPLATES
 A capture is parsed by a \fItemplate\fR for its tool when one fits
 (\fBPROVOST_TEMPLATES=1\fR, the default; \fB--no-templates\fR turns it off):
@@ -954,7 +1000,7 @@ Global store directory (default: ~/.provost).
 Explicit store override (wins over PROVOST_HOME).
 .TP
 .B PROVOST_MIN_CONFIDENCE
-Commit threshold 0\-100 (default: 50); 101 holds every capture back for triage.
+Commit threshold 0\-101 (default: 50); 101 holds every capture back for triage.
 .TP
 .B PROVOST_MIN_COVERAGE
 Quality gate: minimum line coverage, in percent, for a generic parse to be
@@ -990,7 +1036,8 @@ The run-manifest profile, a \fINAME\fR or a \fI.tsv\fR file (same as
 .TP
 .B PROVOST_MANIFEST_STRICT
 \fB1\fR: refuse to file a capture whose manifest lacks a required key (same
-as \fB--strict-manifest\fR); \fB0\fR, the default: warn.
+as \fB--strict-manifest\fR); \fB0\fR, the default: warn. When it is
+\fB1\fR, \fB--no-strict-manifest\fR still checks, as a warning.
 .TP
 .B PROVOST_ENV
 \fB1\fR: record where each capture was taken (same as \fB--env\fR);
@@ -1024,9 +1071,10 @@ layout model (see \fBLAYOUT MODEL\fR); \fB0\fR (the default): don't (same as
 \fB--no-model\fR).
 .TP
 .B PROVOST_MODEL_STRICT
-\fB1\fR: a layout LM that was asked for and does not load is an error (exit 4,
-nothing filed) rather than a fallback to the trees (same as
-\fB--strict-model\fR); \fB0\fR (the default): warn and use the trees.
+\fB1\fR: the same as \fB--strict-model\fR: the layout model is on, and a
+layout LM that was asked for and does not load is an error (exit 4, nothing
+filed) rather than a fallback to the trees; \fB0\fR (the default): warn and use
+the trees.
 .TP
 .B PROVOST_TEMPLATES
 \fB1\fR (the default): apply a template written for the tool when one fits
@@ -1115,7 +1163,8 @@ installed beside provost is found.
 .TP
 .B PROVOST_FILES_MAX_SIZE
 In a controlled directory, the largest file (bytes) committed with each run
-(default: 1048576; 0 keeps no files, only the manifest).
+(default: 1048576; 0 keeps no files, only the manifest). The manifest hashes
+files up to this size, and never below 1048576.
 .TP
 .B PROVOST_OPERATOR
 Who makes the captures, written in each commit's \fBOperator:\fR trailer
@@ -1154,7 +1203,12 @@ Percent column overlap needed to reconcile a changed schema into the same
 dataset instead of a \fB.v\fIN\fR variant (default: 60; 0\-101).
 .TP
 .B PROVOST_QUIET
-\fB1\fR suppresses progress and ok messages (same as \fB--silent\fR).
+\fB1\fR suppresses progress and ok messages, and the headings \fBlog\fR,
+\fBls\fR and \fBinstances\fR print on stderr (same as \fB--silent\fR).
+Warnings and errors still show.
+.TP
+.B NO_COLOR
+Any value but empty: no colour, even on a terminal.
 .TP
 .B PROVOST_REDACT
 \fB0\fR stores each input as it comes, secrets and all (same as
@@ -1165,12 +1219,16 @@ dataset instead of a \fB.v\fIN\fR variant (default: 60; 0\-101).
 Where temporary and background spool directories are created (default: /tmp).
 .TP
 .B XDG_CONFIG_HOME
-Where \fBlisten\fR keeps its file, \fIprovost/listen.sh\fR (default:
-\fI~/.config\fR).
+Where provost keeps your own files, under \fIprovost/\fR (default:
+\fI~/.config\fR): \fIlisten.sh\fR (\fBlisten\fR), \fImanifests/\fR (manifest
+profiles), \fIstrategies/\fR (your extract strategies), \fIprofiles/\fR
+(\fBstats\fR threshold profiles) and \fIredact.key\fR (the redaction key).
 .SH EXIT STATUS
 0 on success; 1 on a runtime error (including a git failure \- provost never
-reports a capture git did not record); 2 on a usage error (unknown command or
-option, invalid dataset name or setting); for \fBrun\fR, the command's own exit
+reports a capture git did not record), and on a file of settings that is not
+well formed (a \fBprune\fR policy, a manifest profile, a redaction policy); 2 on
+a usage error (unknown command or option, invalid dataset name, or an
+environment setting out of range); for \fBrun\fR, the command's own exit
 status once it has been captured; 127 when the command to run is not found.
 A capture interrupted by \fBSIGINT\fR, \fBSIGTERM\fR or \fBSIGHUP\fR exits
 130, 143 or 129, whether what came before the signal was filed or not.
@@ -1180,6 +1238,11 @@ refuses it before reading or writing anything, \fBrun\fR before it runs the
 command (\fBstore check\fR and \fBstore format\fR report on it instead).
 4 under \fB--strict-model\fR when the layout LM asked for does not load:
 nothing is filed (a whole \fBbatch\fR files nothing).
+A capture held back into \fBunsorted\fR for triage (no parser read it, low
+confidence, the quality gate) is filed, not an error: provost exits 0 (for
+\fBrun\fR, the command's own status) and says so in a warning, which
+\fB--silent\fR and \fBPROVOST_QUIET=1\fR do not hide; its \fImeta.tsv\fR
+records why (\fBheld\fR).
 .SH EXAMPLES
 .nf
 free -m | provost                 # capture + auto-detect + file (dataset 'free')

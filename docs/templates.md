@@ -229,8 +229,11 @@ first 200 lines, and takes the one that covers most of the capture.
 
 A template is tried:
 
-- on a capture the quality gate would hold, before segmenting it and before the
-  layout model;
+- on a capture the quality gate would hold for its coverage or its column
+  consistency (`low-coverage`, `low-consistency`), before segmenting it and
+  before the layout model. A capture held as `low-confidence` (no parser scored
+  `--min-confidence`) is not tried: a template does not rescue it, and nor do
+  segmenting and the model;
 - on a **generic** parse the gate passed (aligned columns, CSV, text lines),
   before that parse is trusted: the gate cannot see a title read as the header,
   and a template written for the tool's layout can;

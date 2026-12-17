@@ -16,6 +16,13 @@ $ provost listen <cmd>                 # file <cmd>'s output every time it runs 
 
 `provost run df -h` files into a dataset called `df` — wrappers such as `sudo`,
 `env`, `nice` and `timeout` are looked through, so `sudo df -h` is `df` too.
+The wrappers looked through, with their options, are `sudo`, `doas`, `env`,
+`nice`, `ionice`, `nohup`, `time`, `command`, `exec`, `stdbuf` and `timeout`,
+and the cluster launchers `srun`, `salloc`, `mpirun`, `mpiexec` and `orterun`:
+`provost run srun -N2 -p batch ior -w` files into `ior`. `pdsh` and `clush` are
+not looked through, since each line of their output carries the host; for
+them, as for other relays (`cat`, `ssh`, `xargs`, `watch`), `--name` names the
+dataset and is the engine's hint about what the output is.
 Injected input has no command, so it is named after the parser that recognised
 it (`csv`, `json-array`, `aligned-columns`, …); `--name` sets the name for either.
 
@@ -91,14 +98,20 @@ recognised the output (`provost-extract --command NAME`):
   the hint is used only when the command is a relay
   (`provost run --name netstat cat saved.txt`).
 - A command that only relays another's output or prints given text — `cat`,
-  `echo`, `printf`, `ssh`, a shell, `grep`, `sort`, … — names no format and is ignored. Piped input with no
-  `--name` is detected by its content alone, as before.
+  `echo`, `printf`, `ssh`, a shell, `grep`, `sort`, a launcher such as `srun`,
+  `mpirun`, `mpiexec`, `pdsh`, `clush` or GNU `parallel`, … — names no format
+  and is ignored. Piped input with no `--name` is detected by its content
+  alone, as before.
+- A command that no parser and no `hints.tsv` row is written for
+  (`provost run mytool`) ranks nothing lower: the content's own winner stands.
 
 `meta.tsv` records `command_name` (with a note when it was a hint or a relay),
 `command_changed` — whether the name changed which parser ranked first
 (`yes: aligned-columns ranked first; without the name, pkg-config would have`)
-— and `command_fit` when the winner is a parser written for another command
-that won by the margin. `provost-extract explain --command NAME FILE` shows the
+— and `command_fit` when the winner is a parser written for another command:
+whether it won by the margin, nothing ranked it lower (no parser is written
+for the command), or the detection was reused from an earlier capture of the
+same command. `provost-extract explain --command NAME FILE` shows the
 ranking with the name.
 
 Capture flags (for `run` and inject):
@@ -109,7 +122,7 @@ Capture flags (for `run` and inject):
 | `--sync` / `--wait` | capture in the foreground and print the resulting dataset and `#N` range |
 | `--async` | capture in a detached background process |
 | `-q` / `--silent` | no output on success |
-| `--min-confidence N` | commit threshold, 0–100 (default 50) |
+| `--min-confidence N` | commit threshold, 0–101 (default 50; 101 holds every capture) |
 | `--plugin-dir DIR` | add an extra strategy directory to detection |
 | `--multi` | file **every** dataset the input holds instead of one winner |
 | `--no-auto-multi` | hold a parse the quality gate rejects without first trying to segment it (`--auto-multi`, the default, tries) |
@@ -140,7 +153,7 @@ $ provost log [--failed]         # list captures (the git history) / failed back
 $ provost source <#N | ID>       # the original input behind row #N, or a capture
 $ provost diff [NAME] [A [B]]    # rows and run files that changed between two captures
 $ provost stats NAME [args]      # statistics on a dataset (--all for everything; the column types say what is numeric)
-$ provost triage                 # low-confidence / unmatched bucket
+$ provost triage                 # the held-back bucket, and why each capture in it was held
 $ provost restore <id|latest>    # bring a capture's commit back up
 $ provost prev / provost next    # step the store back / forward one capture
 $ provost rm [-f] [--no-purge] NAME...   # captures are purged only when no dataset still uses them
@@ -162,6 +175,12 @@ the store to the present, which can be a commit past the newest capture (an
 A word that is a capture ID is read as one where a command takes either an ID
 or a name, as `7` already was: `provost diff latest` is the newest capture, and
 `provost files -- latest` the path called `latest`.
+
+`provost diff` compares rows by their data alone: it leaves out the columns
+provost adds, `#`, `capture` and `n` (renamed `_n` where the data has a column
+called `n`), wherever they sit, so a dataset with context columns
+(`--context-columns`, which come before `n`) diffs as one without them. The
+context columns themselves are compared, as data.
 
 ## Getting data out
 
@@ -243,8 +262,9 @@ qd web                                                      # interactive: every
 ```console
 $ provost control [<dir>]        # make <dir> its own capture instance; each run keeps its files
 $ provost files [ID] [PATH]      # those files as a capture kept them (--to DIR writes them out)
-$ provost uncontrol [<dir>]      # release a controlled directory
-$ provost instances              # list controlled directories
+$ provost uncontrol [<dir>]      # release a controlled directory (its data is kept; listed as released)
+$ provost uncontrol --forget [<dir>]  # ...and drop it from 'provost instances' (delete <dir>/.provost to remove its data)
+$ provost instances              # list controlled directories: active, released or gone
 $ provost export [<file>]        # bundle the store into a portable file
 $ provost export --redact POLICY [<file>]  # ...a copy with host names and addresses pseudonymised
 $ provost import <file> [<dest>] # reconstitute a bundle elsewhere
@@ -258,7 +278,21 @@ unset — so you can capture from any directory. `provost control <dir>` makes
 subdirectory) route there, and each commit snapshots the directory's contents
 as context. Resolution order: `PROVOST_WORKSPACE` override, else the nearest
 controlled directory walking up from the current directory, else the global
-store.
+store. A `PROVOST_WORKSPACE` that names a controlled directory's store
+(`<dir>/.provost`) is captured into as a run in `<dir>` is, its files kept.
+The context manifest (`context/manifest.tsv`) hashes each file up to
+`PROVOST_FILES_MAX_SIZE` bytes (never below 1 MiB); a larger one is listed
+with its size.
+
+A controlled directory's files are committed as they are: the secret scrub
+applies to captured output, not to them. Anything under a `.ssh` or `.gnupg`
+directory, provost's redaction key and the signing key (`PROVOST_SIGNING_KEY`)
+are never kept, and the capture says how many it left out. `provost control`
+refuses, with exit status 2 and nothing written, the home directory, `/`, a
+directory that holds the home directory, and a directory whose `.provost`
+would be the global store (`PROVOST_HOME`): their store would be the global
+store, or every capture run under the home directory would keep its dotfiles.
+Control a project directory instead.
 
 While `provost restore <id>` has an old capture checked out, new captures and
 `rm` are refused until `provost restore latest`.
@@ -523,7 +557,7 @@ it but the pseudonyms and its id leaves. In the copy:
 |---|---|---|
 | `PROVOST_HOME` | global store dir | `~/.provost` |
 | `PROVOST_WORKSPACE` | explicit store override (wins over `PROVOST_HOME`) | — |
-| `PROVOST_MIN_CONFIDENCE` | commit threshold 0–100 | `50` |
+| `PROVOST_MIN_CONFIDENCE` | commit threshold 0–101 | `50` |
 | `PROVOST_PLUGIN_DIR` | extra strategy dir for detection | — |
 | `PROVOST_ASYNC` | `1` always background, `0` always foreground, unset = background only at a terminal | unset |
 | `PROVOST_MULTI` | file every dataset an input holds (same as `--multi`) | `0` |
@@ -544,7 +578,9 @@ it but the pseudonyms and its id leaves. In the copy:
 | `PROVOST_INTERRUPT_GRACE` | seconds an interrupted command has to finish before what it printed is filed (see [Interrupted runs](#interrupted-runs)); `0` = none | `2` |
 | `PROVOST_LOCK_MAX_AGE` | seconds after which a lock is presumed stale | `3600` |
 | `PROVOST_RECONCILE_OVERLAP` | % column overlap needed to merge a changed schema into a dataset instead of splitting `NAME.v2` | `60` |
-| `PROVOST_QUIET` | `1` suppresses progress/ok messages (same as `--silent`) | `0` |
+| `PROVOST_QUIET` | `1` suppresses progress/ok messages, and the headings `log`, `ls` and `instances` print on stderr (same as `--silent`); warnings and errors still show | `0` |
+| `NO_COLOR` | any value but empty: no colour, even on a terminal ([no-color.org](https://no-color.org)) | unset |
+| `XDG_CONFIG_HOME` | where your own files live, under `provost/`: `listen.sh` (`listen`), `manifests/` (manifest profiles), `strategies/` (your extract strategies), `profiles/` (`stats` threshold profiles) and `redact.key` (the redaction key, the policy's default `key`) | `~/.config` |
 | `PROVOST_REDACT` | `0` = store inputs as they come, secrets and all (same as `--no-redact`) | `1` |
 
 Numeric settings must be whole numbers; anything else is rejected at startup.
@@ -673,6 +709,46 @@ capture, which judges every row the dataset then holds, capture by capture.
 Until then `ls -l` shows `-`, `show --types` says so, and `stats` and
 `load_df` guess as they always did. `provost store check` validates every
 record against [the spec](store-format.md#column-types).
+
+## Statistics (`provost stats`)
+
+`provost stats NAME` runs the analyze engine over a dataset; every option it
+does not know itself goes to the engine (`provost stats NAME --help` lists
+them).
+
+- **provost's own columns are identifiers, not measurements.** `#`, the
+  capture column and any context column added with `--context-columns` are
+  listed but never analysed: no distribution, trend, correlation or
+  time-series finding comes from them. `--id-columns LIST` (comma-separated,
+  may be repeated) marks more columns as identifiers.
+- **A time series** is found only when a column recorded as a datetime, or
+  one named like a time (`timestamp`, `date`, `created_at`, ...), is in time
+  order, or when `--time-column NAME` names the column; `--timeseries` says
+  the rows are one outright. Sorted numbers alone, such as a row counter, do
+  not count. The overview says why, e.g. `Time series: yes (day, recorded
+  as datetime, is in time order)`.
+- **`--threshold SPEC`** (e.g. `'time(ms)<500'`, `'rate (1/s) >= 3'`): the
+  column name may hold round brackets and spaces; brackets at the start or
+  after `AND`/`OR` group conditions. The value must be a number. Repeated,
+  every one must pass (they combine with AND). A threshold that fails, or
+  cannot be read, is always shown, whatever `--kinds`, `--tags`, `--good` or
+  `--top-n` select, with the column, the condition and the value that broke
+  it (`v: min 1 is not > 100`), and the exit status is 1.
+- **Item numbers are stable.** An item keeps its number whatever `--kinds`,
+  `--tags` or `--good` leave out, so the numbers from one run work in an
+  analysis list, `--save` or `--profile` in another.
+- **Profiles.** `--save P` keeps the item numbers being shown as profile P,
+  in `${XDG_CONFIG_HOME:-~/.config}/provost/profiles` (never in provost's
+  install directory); `--profile P` shows them again; `--profile-dir DIR`
+  keeps profiles elsewhere.
+- **Groups.** `--max-group-unique N` (default 10; also
+  `--categorical-unique-max`): a text column with more distinct values than
+  this is not used for grouping. `--max-groups N` (default 5): how many
+  groups each group summary shows, the largest first.
+- **Min and max** print at full precision (`1234567890123`, not
+  `1.23457e+12`), in the table and under `--compare`.
+- `--column-types FILE` takes any readable file, `/dev/null` and process
+  substitution included.
 
 ## Units
 
@@ -858,12 +934,22 @@ $ provost check-manifest --post --strict c0001          # exit 1 if any is incom
   value the rest of the line; prepended as the prologue and checked.
 - `--manifest-profile P` checks the input's own prologue as it is filed.
 - A missing required key is a warning; `--strict-manifest`
-  (`PROVOST_MANIFEST_STRICT=1`) files nothing and exits 1.
+  (`PROVOST_MANIFEST_STRICT=1`) refuses the capture and exits 1. When:
+  `provost run` checks the keys `--manifest` and `--env` give *before* it
+  starts the command, and a missing one refuses the run with the command
+  never started. A key still missing once the command has run (its own `#%`
+  prologue left it empty) keeps the output, held in `unsorted` with the
+  reason (`provost triage` lists it). Piped input is held the same way; a
+  FILE (`provost FILE`, `batch`) is not filed, and is still on disk. A key
+  the command prints in its own prologue is seen only after it has run:
+  pipe such a command into provost under `--strict-manifest`.
+- `--no-strict-manifest` under `PROVOST_MANIFEST_STRICT=1` still checks the
+  keys, as a warning.
 - `post` keys are never demanded at capture time. `provost annotate` keeps
   them beside the capture (`captures/ID/annotations.txt`, its own commit).
 - The profile: `--profile`/`--manifest-profile`, else
   `PROVOST_MANIFEST_PROFILE`, else the store's own `manifest-profile.tsv`,
-  else `default`. A NAME is looked up in `~/.config/provost/manifests`, then
+  else `default`. A NAME is looked up in `${XDG_CONFIG_HOME:-~/.config}/provost/manifests`, then
   in provost's `extract/manifests`.
 
 ## Environment capture (`--env`)
@@ -955,9 +1041,15 @@ up to `PROVOST_LOCK_TIMEOUT`.
 - `-j N` / `--jobs N` parses at most `N` files at a time (default: the CPUs,
   at most 16). `--llm` parses one at a time, so a template Claude writes for a
   tool is written once, not once per file.
-- Every file is checked before anything is filed. An empty file is skipped
-  with a note; one that is too large or fails to parse is reported and the
-  rest are still filed. The exit status is 1 if any file was not captured.
+- Every file is checked before anything is filed: one that is missing, not a
+  regular file, or cannot be read refuses the whole batch, by name, and
+  nothing is filed. An empty file, or one of nothing but `#%` prologue lines
+  (a fleet wrapper's header with no answer under it), is skipped with a note.
+  One over `PROVOST_MAX_INPUT` is kept whole by hash and captured truncated,
+  with a note, as `provost FILE` would; under `--refuse-oversize` it is
+  reported as too large and not captured. One that fails to parse is reported.
+  The rest are still filed. The exit status is 1 if any file was not
+  captured.
 
 For a wrapper that captures a fleet, write one file per host, open each with
 `#% host=NAME` (and anything else worth a column), and pass

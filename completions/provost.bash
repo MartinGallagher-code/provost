@@ -1,5 +1,7 @@
-# bash completion for provost — source this file, or drop it in
-# /etc/bash_completion.d/ (the installer does this).
+# bash completion for provost — source this file from ~/.bashrc, or copy it
+# into /etc/bash_completion.d/ or ~/.local/share/bash-completion/completions/
+# (as "provost"). Nothing puts it there for you: a pip install carries this
+# file inside the package (provost_data/_bundle/completions/), not in place.
 # COMPREPLY=( $(compgen ...) ) is the idiomatic completion form; the words
 # compgen emits (verbs, flags, dataset names) contain no whitespace.
 # shellcheck disable=SC2207
@@ -11,7 +13,7 @@ _provost_complete () {
     }
 
     local verbs="run inject batch listen unlisten source control uncontrol instances export import log restore next prev files diff search ls show rm stats triage annotate check-manifest doctor init verify store prune archive template help"
-    local capopts="--name --min-confidence --min-coverage --min-consistency --plugin-dir --multi --auto-multi --no-auto-multi --model --no-model --templates --no-templates --llm --no-llm --context-columns --no-context-columns --units --manifest --manifest-profile --strict-manifest --no-strict-manifest --env --env=modules --no-env --show --async --sync --wait --silent --help"
+    local capopts="--name --min-confidence --min-coverage --min-consistency --plugin-dir --multi --auto-multi --no-auto-multi --model --no-model --strict-model --templates --no-templates --llm --no-llm --context-columns --no-context-columns --units --manifest --manifest-profile --strict-manifest --no-strict-manifest --env --env=modules --no-env --redact --no-redact --keep-oversize --refuse-oversize --show --async --sync --wait --silent --help"
     local ws="${PROVOST_WORKSPACE:-${PROVOST_HOME:-$HOME/.provost}}"
 
     # First word: complete the verb (or a capture option / file for inject).
@@ -90,7 +92,12 @@ _provost_complete () {
             COMPREPLY=( $(compgen -W "--profile --post --strict --help $caps" -- "$cur") ) ;;
         listen|unlisten)
             COMPREPLY=( $(compgen -c -- "$cur") ) ;;
-        control|uncontrol|import|export)
+        uncontrol)
+            case "$cur" in
+                -*) COMPREPLY=( $(compgen -W "--forget --help" -- "$cur") ) ;;
+                *)  COMPREPLY=( $(compgen -d -- "$cur") ) ;;      # a directory
+            esac ;;
+        control|import|export)
             COMPREPLY=( $(compgen -o default -- "$cur") ) ;;   # paths
         run|inject|batch)
             case "$prev" in

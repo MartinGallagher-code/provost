@@ -17,7 +17,7 @@
 #                       'provost check-manifest --post'
 #   required     yes = a capture without it (or with it empty) is reported
 #                no  = reserved name, documented, never demanded
-#   description  what the value is
+#   description  optional: what the value is
 #   env          optional: the reading 'provost --env' fills this key with
 #                (host, kernel, arch, os, modules, user, slurm.job,
 #                slurm.nodes, slurm.cluster, slurm.partition,

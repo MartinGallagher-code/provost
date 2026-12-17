@@ -32,7 +32,15 @@ set -euo pipefail
 export LC_NUMERIC=C
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROFILE_DIR_DEFAULT="$SCRIPT_DIR/profiles"
+# PV-059: saved profiles live in the user's config directory, never in the
+# engine's own (install) directory, which may be read-only or shared.
+if [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    PROFILE_DIR_DEFAULT="$XDG_CONFIG_HOME/provost/profiles"
+elif [[ -n "${HOME:-}" ]]; then
+    PROFILE_DIR_DEFAULT="$HOME/.config/provost/profiles"
+else
+    PROFILE_DIR_DEFAULT="./profiles"
+fi
 if [[ -r "$SCRIPT_DIR/../lib/provost_version.sh" ]]; then
     # shellcheck disable=SC1091
     source "$SCRIPT_DIR/../lib/provost_version.sh"
@@ -47,7 +55,10 @@ else
 fi
 
 MAX_CORR_COLS=8
-MAX_GROUP_UNIQUE=12
+# PV-059: 10 is the default the engine has always applied (the help said 12).
+# CATEGORICAL_UNIQUE_MAX in the environment sets it too (below, after the rc
+# layer loads); the flags win.
+MAX_GROUP_UNIQUE=10
 MAX_GROUPS=5
 MAX_GROUP_NUM_COLS=4
 SPARK_SAMPLES=24
@@ -167,28 +178,51 @@ Options:
   --delimiter DELIM     Force delimiter (default: auto-detect comma/tab/semicolon)
   --profile NAME        Use a saved selection profile
   --save NAME           Save the provided analysis list as a profile
-  --profile-dir DIR     Directory for profiles (default: ./profiles)
+  --profile-dir DIR     Directory for profiles (default:
+                        \$XDG_CONFIG_HOME/provost/profiles, else
+                        ~/.config/provost/profiles)
   --good                Emit only items tagged GOOD (default)
   --all                 Emit all analyses (including NOISY, ADVANCED, DIAGNOSTIC)
   --tags TAGS           Emit only items with these tags (GOOD, NOISY, ADVANCED, DIAGNOSTIC)
-  --kinds KINDS         Emit only items with these kinds (comma or space list)
+  --kinds KINDS         Emit only items with these kinds (comma or space list).
+                        An item keeps its number whatever --kinds, --tags
+                        or --good leave out, so a number can be cited.
   --list-items          Print the menu of analysis items for the dataset and exit
   --suggest             Print a suggested analysis list and exit
   --suggest-save NAME   Save a suggested list as a profile
   --format FMT          Output format: plain (default), json, markdown, csv, tsv, html
   --max-corr-cols N     Max columns for correlation matrix (default: 8)
-  --max-groups N        Max group-by columns (default: 5)
-  --max-group-unique N  Max unique values per group column (default: 12)
+  --max-groups N        Max groups shown in each group summary, the largest
+                        first (default: 5)
+  --max-group-unique N  A categorical column with more distinct values than
+                        this gets no group summary and is left out of
+                        Cramer's V (default: 10; also --categorical-unique-max)
   --columns COLS        Select specific columns by number (e.g., 1,3,5)
   --compare FILE ...    Compare stats across multiple datasets
   --threshold SPEC      Alert if column stat violates threshold. Supports
                         AND/OR composition and parentheses, e.g.
-                        'errors>10 AND latency_p99>500'. May be repeated
-                        (multiple --threshold flags combine with OR).
-                        Exit code 1 if any threshold fails.
+                        'errors>10 AND latency_p99>500'. A column name may
+                        hold round brackets: 'time(ms)>0'. The value must be
+                        a number. May be repeated: every --threshold must
+                        pass (they combine with AND). A threshold that fails,
+                        or cannot be read, is always shown, whatever --kinds,
+                        --tags or the analysis list keep, and the exit code
+                        is 1.
   --mode MODE           Analysis mode: benchmark, monitor, or explore (default)
   --summary             Append a natural-language findings summary
-  --timeseries          Promote trend/monotonicity items to GOOD
+  --timeseries          Treat the rows as a time series: promote
+                        trend/monotonicity items to GOOD. Without it, that
+                        happens only when a column is time-typed (recorded
+                        as datetime, ISO-8601 dates, or a name such as
+                        timestamp, date or *_at) and in time order.
+  --time-column NAME    The rows are a time series indexed by column NAME
+                        (as --timeseries, naming the column)
+  --id-columns LIST     Comma-separated column names that are identifiers,
+                        not measurements (row ids, run ids, labels): listed
+                        in the column types and missing values, and nothing
+                        else (no statistics, trend, correlation or group
+                        summary). May be repeated. --numeric-columns and
+                        --categorical-columns win over it.
   --top-n N             Limit output to the N most significant findings
   --numeric-columns LIST    Comma-separated column names to force numeric
                             (overrides the 0.80 auto-detection heuristic)
@@ -197,7 +231,8 @@ Options:
                         datasets/types/NAME.tsv: column<TAB>type...):
                         integer and decimal columns are numeric, mixed and
                         empty ones are left to the 0.80 heuristic, any other
-                        type is categorical. --numeric-columns and
+                        type is categorical. Any readable file will do
+                        (/dev/null, a pipe). --numeric-columns and
                         --categorical-columns win over it.
   --strict              Exit non-zero when any column classified as numeric
                         has non-numeric rows (rows that would be silently
@@ -272,6 +307,10 @@ top_n=""
 force_numeric_cols=""
 force_categorical_cols=""
 column_types_file=""
+# PV-058: identifier columns (provost stats names its own # and capture
+# columns, and any context column, here) and a user-named time index.
+id_cols=""
+time_column=""
 # ENV-132: --strict makes provost-analyze exit non-zero if any numeric
 # column has impure rows (any value rejected by the numeric parse). Off by
 # default; intended for CI / scripted consumers that want fail-fast.
@@ -279,9 +318,11 @@ strict_numeric=0
 # ENV-026: custom missing-value forms. Comma-separated list; empty string always missing.
 custom_missing_values=""
 missing_case_insensitive=0
-# ENV-058: categorical-column heuristic thresholds
-categorical_unique_max="${CATEGORICAL_UNIQUE_MAX:-10}"
+# ENV-058: categorical-column heuristic thresholds. (--categorical-unique-max
+# is the same setting as --max-group-unique: both set MAX_GROUP_UNIQUE, the
+# later flag winning -- PV-059.)
 categorical_ratio_max="${CATEGORICAL_RATIO_MAX:-0.5}"
+MAX_GROUP_UNIQUE="${CATEGORICAL_UNIQUE_MAX:-$MAX_GROUP_UNIQUE}"
 # ENV-067: Benford significance level (alpha). Chi-squared df=8 critical values.
 BENFORD_ALPHA="0.05"
 BENFORD_CRIT="15.507"
@@ -409,16 +450,21 @@ while [[ $# -gt 0 ]]; do
         --max-corr-cols)
             MAX_CORR_COLS="${2:-}"
             [[ -n "$MAX_CORR_COLS" ]] || err "--max-corr-cols requires a value"
+            [[ "$MAX_CORR_COLS" =~ ^[0-9]+$ ]] || err "--max-corr-cols requires a non-negative integer, got: $MAX_CORR_COLS"
             shift 2
             ;;
         --max-groups)
             MAX_GROUPS="${2:-}"
             [[ -n "$MAX_GROUPS" ]] || err "--max-groups requires a value"
+            [[ "$MAX_GROUPS" =~ ^[0-9]+$ ]] || err "--max-groups requires a non-negative integer, got: $MAX_GROUPS"
             shift 2
             ;;
-        --max-group-unique)
+        --max-group-unique|--categorical-unique-max)
+            # PV-059: both names set the one limit; the later flag wins.
+            # (It used to be overwritten after parsing, so the flag did nothing.)
             MAX_GROUP_UNIQUE="${2:-}"
-            [[ -n "$MAX_GROUP_UNIQUE" ]] || err "--max-group-unique requires a value"
+            [[ -n "$MAX_GROUP_UNIQUE" ]] || err "$1 requires a value"
+            [[ "$MAX_GROUP_UNIQUE" =~ ^[0-9]+$ ]] || err "$1 requires a non-negative integer, got: $MAX_GROUP_UNIQUE"
             shift 2
             ;;
         --columns)
@@ -457,6 +503,18 @@ while [[ $# -gt 0 ]]; do
             timeseries_mode=1
             shift
             ;;
+        --time-column)
+            time_column="${2:-}"
+            [[ -n "$time_column" ]] || err "--time-column requires a column name"
+            shift 2
+            ;;
+        --id-columns)
+            # Cumulative: provost stats passes its own columns, and the
+            # user may add more with a second --id-columns.
+            [[ -n "${2:-}" ]] || err "--id-columns requires a comma-separated column list"
+            id_cols="${id_cols:+$id_cols,}$2"
+            shift 2
+            ;;
         --top-n)
             top_n="${2:-}"
             [[ -n "$top_n" ]] || err "--top-n requires a numeric value"
@@ -476,7 +534,9 @@ while [[ $# -gt 0 ]]; do
         --column-types)
             column_types_file="${2:-}"
             [[ -n "$column_types_file" ]] || err "--column-types requires a file"
-            [[ -f "$column_types_file" && -r "$column_types_file" ]] || err "--column-types: cannot read $column_types_file"
+            # PV-059: any readable file, not only a regular one: /dev/null,
+            # a FIFO or process substitution (/dev/fd/N) is read once below.
+            [[ -r "$column_types_file" && ! -d "$column_types_file" ]] || err "--column-types: cannot read $column_types_file"
             shift 2
             ;;
         --strict)
@@ -492,11 +552,6 @@ while [[ $# -gt 0 ]]; do
         --missing-values-case-insensitive)
             missing_case_insensitive=1
             shift
-            ;;
-        --categorical-unique-max)
-            categorical_unique_max="${2:-}"
-            [[ "$categorical_unique_max" =~ ^[0-9]+$ ]] || err "--categorical-unique-max requires a non-negative integer"
-            shift 2
             ;;
         --categorical-ratio-max)
             categorical_ratio_max="${2:-}"
@@ -606,12 +661,11 @@ case "$analysis_mode" in
     *) err "Unknown mode: $analysis_mode (use benchmark, monitor, or explore)" ;;
 esac
 
-# ENV-058: let --categorical-unique-max act as the canonical version of
-# --max-group-unique. If the user set --categorical-unique-max but not
-# --max-group-unique, propagate the value through.
-if [[ -n "${categorical_unique_max:-}" ]]; then
-    MAX_GROUP_UNIQUE="$categorical_unique_max"
-fi
+# ENV-058 / PV-059: --categorical-unique-max and --max-group-unique are one
+# setting (MAX_GROUP_UNIQUE, parsed above). It used to be overwritten here
+# with the --categorical-unique-max default (10), so --max-group-unique did
+# nothing. Only the environment's CATEGORICAL_UNIQUE_MAX is left to check.
+[[ "$MAX_GROUP_UNIQUE" =~ ^[0-9]+$ ]] || err "CATEGORICAL_UNIQUE_MAX must be a non-negative integer, got: $MAX_GROUP_UNIQUE"
 
 # ENV-056 (softened): the analyze engine uses no GNU-only awk features — the
 # full analyze suite passes under both gawk and mawk (mawk is the default awk
@@ -811,6 +865,36 @@ _validate_col_list () {
 }
 _validate_col_list "--numeric-columns" "$force_numeric_cols"
 _validate_col_list "--categorical-columns" "$force_categorical_cols"
+_validate_col_list "--id-columns" "$id_cols"
+# --id-columns: a name matches its column exactly where one has it, and
+# case-insensitively only where none does -- provost names its own
+# `capture`, and a data column called `Capture` is still data.
+declare -A ID_COL=()
+if [[ -n "$id_cols" ]]; then
+    IFS=',' read -ra _id_items <<< "$id_cols"
+    for _n in "${_id_items[@]}"; do
+        _n="${_n#"${_n%%[![:space:]]*}"}"
+        _n="${_n%"${_n##*[![:space:]]}"}"
+        [[ -z "$_n" ]] && continue
+        _exact=0
+        for ((_k=0; _k<COL_COUNT; _k++)); do
+            [[ "${COL_NAMES[_k]}" == "$_n" ]] && { ID_COL[$_k]=1; _exact=1; }
+        done
+        if (( ! _exact )); then
+            for ((_k=0; _k<COL_COUNT; _k++)); do
+                [[ "${COL_NAMES[_k],,}" == "${_n,,}" ]] && ID_COL[$_k]=1
+            done
+        fi
+    done
+fi
+# --time-column names one column, which may hold a comma: matched whole.
+if [[ -n "$time_column" ]]; then
+    _tc_found=0
+    for _tc in "${COL_NAMES[@]}"; do
+        [[ "${_tc,,}" == "${time_column,,}" ]] && { _tc_found=1; time_column="$_tc"; break; }
+    done
+    (( _tc_found )) || err "--time-column references unknown column '$time_column'. Available columns: $(IFS=, ; echo "${COL_NAMES[*]}")"
+fi
 if [[ -n "$force_numeric_cols" && -n "$force_categorical_cols" ]]; then
     IFS=',' read -ra _num_items <<< "$force_numeric_cols"
     for n in "${_num_items[@]}"; do
@@ -903,7 +987,10 @@ COL_Q1=()
 COL_Q3=()
 
 # Single-pass: compute basic stats + moments for ALL columns simultaneously
-all_col_stats=$(awk -F"$delim" -v ncols="$COL_COUNT" "$AWK_ISMISSING"'
+# PV-058: min and max keep their full value -- an integer as it was read
+# (1234567890123, not %g's 1.23457e+12), anything else in the shortest form
+# that reads back as the same double -- since thresholds compare them.
+all_col_stats=$(awk -F"$delim" -v ncols="$COL_COUNT" "$AWK_ISMISSING$AWK_FULLNUM"'
     function trim(s){ gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     function isnum(x){ return (x ~ /^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) }
     NR==1{next}
@@ -925,8 +1012,8 @@ all_col_stats=$(awk -F"$delim" -v ncols="$COL_COUNT" "$AWK_ISMISSING"'
                 wm3[i]+=term1*delta_n*(n1-2) - 3*delta_n*wm2[i]
                 wm2[i]+=term1
                 wm[i]+=delta_n
-                if(num[i]==1 || vn<mn[i]) mn[i]=vn
-                if(num[i]==1 || vn>mx[i]) mx[i]=vn
+                if(num[i]==1 || vn<mn[i]) { mn[i]=vn; mnt[i]=v }
+                if(num[i]==1 || vn>mx[i]) { mx[i]=vn; mxt[i]=v }
             } else {
                 text[i]++
             }
@@ -948,7 +1035,7 @@ all_col_stats=$(awk -F"$delim" -v ncols="$COL_COUNT" "$AWK_ISMISSING"'
             }
             printf "%d\t%d\t%d\t%d\t%s\t%s\t%.6f\t%.6f\t%.6f\t%.6f\n",
                 t, missing[i]+0, n, text[i]+0,
-                (n>0? sprintf("%g", mn[i]) : "NA"), (n>0? sprintf("%g", mx[i]) : "NA"),
+                (n>0? fullnum(mnt[i]) : "NA"), (n>0? fullnum(mxt[i]) : "NA"),
                 mean, std, skew, kurt
         }
     }
@@ -974,6 +1061,10 @@ while IFS=$'\t' read -r total missing num text min max mean std skew kurt; do
         col_type="numeric"
     elif [[ -n "$force_categorical_cols" ]] && _name_in_csv_list_ci "$col_name" "$force_categorical_cols"; then
         col_type="categorical"
+    elif [[ -n "${ID_COL[$((col_idx-1))]:-}" ]]; then
+        # PV-058: an identifier (a row id, a run id, a label) is not a
+        # measurement: it is listed, and nothing is computed from it.
+        col_type="identifier"
     elif [[ "$col_name" != [*@] && -n "${REC_TYPE[$col_name]+x}" ]]; then
         rec="${REC_TYPE[$col_name]}"
         case "$rec" in
@@ -1021,7 +1112,9 @@ while IFS=$'\t' read -r total missing num text min max mean std skew kurt; do
         COL_KURT+=("")
         # Note in the column-types report whether the categorical classification
         # came from the user's override or from the heuristic.
-        if [[ -n "$force_categorical_cols" ]] && _name_in_csv_list_ci "$col_name" "$force_categorical_cols"; then
+        if [[ "$col_type" == "identifier" ]]; then
+            col_types+="$col_name: identifier (not analysed)"$'\n'
+        elif [[ -n "$force_categorical_cols" ]] && _name_in_csv_list_ci "$col_name" "$force_categorical_cols"; then
             col_types+="$col_name: categorical (forced via --categorical-columns)"$'\n'
         elif [[ -n "$rec" ]]; then
             col_types+="$col_name: categorical (recorded at capture: $rec)"$'\n'
@@ -1151,24 +1244,117 @@ fi
 ########################################
 ## TIME-SERIES PROMOTION & ANALYSIS MODE
 
+# PV-058: a column's name says it holds points in time. Deliberately narrow:
+# names such as time, elapsed or time(ms) are as often durations, which a
+# profiler sorts by, so they do not count.
+_ts_name_says_time () {
+    local n="${1,,}"
+    case "$n" in
+        timestamp|time_stamp|ts|epoch|datetime|date|date_time) return 0 ;;
+        *_timestamp|*_ts|*_epoch|*_datetime|*_date|*_at) return 0 ;;
+    esac
+    return 1
+}
+
+# PV-058: which non-numeric columns are in time order, in one pass: for each
+# column in the comma-separated list COLS (1-based), print "COL ORDERED ISO".
+# ORDERED: every value, compared as text (ISO-8601 dates and times sort as
+# text), is no earlier than the one before it, or no later, and there are at
+# least two distinct values. ISO: every value reads as an ISO-8601 date, date
+# and time, or time of day.
+_ts_text_order () {
+    LC_ALL=C awk -F"$delim" -v cols="$1" "$AWK_ISMISSING"'
+        function trim(s){ gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        BEGIN { nc = split(cols, C, ",")
+                for (k = 1; k <= nc; k++) { up[k] = 1; down[k] = 1; iso[k] = 1 } }
+        NR==1{next}
+        {
+            for (k = 1; k <= nc; k++) {
+                v = trim($(C[k])); if (ismissing(v)) continue
+                v = v ""
+                if (iso[k] && v !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]([T ][0-9][0-9]:[0-9][0-9](:[0-9][0-9]([.,][0-9]+)?)?)?(Z|[+-][0-9][0-9](:?[0-9][0-9])?)?$/ \
+                    && v !~ /^[0-9][0-9]:[0-9][0-9](:[0-9][0-9]([.,][0-9]+)?)?$/) iso[k] = 0
+                if (n[k]++) {
+                    if (v < prev[k]) up[k] = 0
+                    if (v > prev[k]) down[k] = 0
+                    if (v != prev[k]) distinct[k] = 1
+                }
+                prev[k] = v
+            }
+        }
+        END { for (k = 1; k <= nc; k++)
+                  print C[k], ((n[k] > 1 && distinct[k] && (up[k] || down[k])) ? 1 : 0), ((n[k] > 0 && iso[k]) ? 1 : 0) }
+    ' "$input_file"
+}
+
+# PV-058: numeric column NAME is in time order: its monotonicity item says
+# perfectly sorted.
+_ts_numeric_in_order () {
+    local idx
+    for ((idx=0; idx<${#ITEM_KINDS[@]}; idx++)); do
+        [[ "${ITEM_KINDS[$idx]}" == "monotonicity" && "${ITEM_TITLES[$idx]}" == "Monotonicity: $1" ]] || continue
+        [[ "${ITEM_BODIES[$idx]}" == "perfectly sorted ("* ]]
+        return
+    done
+    return 1
+}
+
+TS_REASON=""
 detect_and_promote_timeseries () {
-    local is_ts=0
+    local is_ts=0 idx
+    TS_REASON=""
     if [[ $timeseries_mode -eq 1 ]]; then
         is_ts=1
+        TS_REASON="--timeseries"
+    elif [[ -n "$time_column" ]]; then
+        # The user names the time index: taken as said.
+        is_ts=1
+        TS_REASON="--time-column $time_column"
     else
-        # Auto-detect: look for monotonic index column
-        local idx
-        for ((idx=0; idx<${#ITEM_KINDS[@]}; idx++)); do
-            if [[ "${ITEM_KINDS[$idx]}" == "monotonicity" ]]; then
-                if [[ "${ITEM_BODIES[$idx]}" == "perfectly sorted (ascending)"* ]] || \
-                   [[ "${ITEM_BODIES[$idx]}" == "perfectly sorted (descending)"* ]]; then
-                    is_ts=1
-                    break
-                fi
+        # Auto-detect. A sorted column alone is not a time index (a row id
+        # or a counter is sorted too, and every provost dataset begins with
+        # one): the column's recorded type, its values or its name must say
+        # time, and its rows must be in time order.
+        local i name says text_cols="" c ordered iso
+        local -A says_of=() text_ordered=() text_iso=()
+        for ((i=1; i<=COL_COUNT; i++)); do
+            name="${COL_NAMES[$((i-1))]}"
+            says=""
+            if [[ "$name" != [*@] && "${REC_TYPE[$name]:-}" == "datetime" ]]; then
+                says="recorded as datetime"
+            elif _ts_name_says_time "$name"; then
+                says="named as a time"
             fi
+            says_of[$i]="$says"
+            [[ "${COL_TYPE[$((i-1))]}" == "categorical" ]] && text_cols+="${text_cols:+,}$i"
+        done
+        if [[ -n "$text_cols" ]]; then
+            while read -r c ordered iso; do
+                text_ordered[$c]="$ordered"; text_iso[$c]="$iso"
+            done < <(_ts_text_order "$text_cols")
+        fi
+        for ((i=1; i<=COL_COUNT; i++)); do
+            name="${COL_NAMES[$((i-1))]}"
+            says="${says_of[$i]}"
+            case "${COL_TYPE[$((i-1))]}" in
+                numeric)
+                    [[ -n "$says" ]] && _ts_numeric_in_order "$name" || continue ;;
+                categorical)
+                    [[ "${text_ordered[$i]:-0}" == 1 ]] || continue
+                    if [[ -z "$says" && "${text_iso[$i]:-0}" == 1 ]]; then
+                        says="ISO-8601 dates or times"
+                    fi
+                    [[ -n "$says" ]] || continue ;;
+                *) continue ;;   # an identifier is never a time index
+            esac
+            is_ts=1
+            TS_REASON="$name, $says, is in time order"
+            break
         done
     fi
     if [[ $is_ts -eq 1 ]]; then
+        # Say why in the overview, so a promoted trend can be traced.
+        ITEM_BODIES[0]+=$'\n'"Time series: yes ($TS_REASON)"
         for ((idx=0; idx<${#ITEM_KINDS[@]}; idx++)); do
             local kind="${ITEM_KINDS[$idx]}"
             if [[ "$kind" == "trend" || "$kind" == "monotonicity" ]]; then
@@ -1205,9 +1391,15 @@ apply_analysis_mode () {
             ;;
     esac
     local idx
+    # PV-058: a failed threshold stays a failure (DIAGNOSTIC) in every mode;
+    # benchmark and monitor promote only the ones that passed.
+    local -A _failed=()
+    for idx in ${threshold_failed_ids[@]+"${threshold_failed_ids[@]}"}; do _failed[$((idx-1))]=1; done
     for ((idx=0; idx<${#ITEM_KINDS[@]}; idx++)); do
         local kind="${ITEM_KINDS[$idx]}"
-        if [[ -n "${_promote_good[$kind]:-}" ]]; then
+        if [[ -n "${_failed[$idx]:-}" ]]; then
+            continue
+        elif [[ -n "${_promote_good[$kind]:-}" ]]; then
             ITEM_TAGS[$idx]="GOOD"
         elif [[ -n "${_demote_advanced[$kind]:-}" && "${ITEM_TAGS[$idx]}" == "GOOD" ]]; then
             ITEM_TAGS[$idx]="ADVANCED"
@@ -1412,6 +1604,31 @@ if [[ -n "$top_n" ]]; then
         while IFS= read -r id; do
             [[ -n "$id" ]] && selected+=("$id")
         done <<< "$top_ids"
+    fi
+fi
+
+########################################
+## FAILED THRESHOLDS ARE ALWAYS SHOWN (PV-058)
+##
+## A threshold that failed, or could not be read, exits 1, so it is printed
+## whatever --good, --tags, --kinds, --top-n or an analysis list would
+## otherwise leave out -- a run must never fail without saying why. Missing
+## ids go in at their place when the selection is in item order, and at the
+## end otherwise (an analysis list given in its own order, or --top-n's).
+
+if [[ ${#threshold_failed_ids[@]} -gt 0 ]]; then
+    _sel_sorted=1
+    for ((_si=1; _si<${#selected[@]}; _si++)); do
+        if ! [[ "${selected[$_si]}" =~ ^[0-9]+$ && "${selected[$((_si-1))]}" =~ ^[0-9]+$ ]] \
+           || (( selected[_si] < selected[_si-1] )); then
+            _sel_sorted=0; break
+        fi
+    done
+    for _fid in "${threshold_failed_ids[@]}"; do
+        list_contains "$_fid" ${selected[@]+"${selected[@]}"} || selected+=("$_fid")
+    done
+    if (( _sel_sorted )); then
+        IFS=' ' read -r -a selected <<< "$(printf '%s\n' "${selected[@]}" | sort -n | tr '\n' ' ')"
     fi
 fi
 

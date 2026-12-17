@@ -15,9 +15,10 @@
     # N number with a unit (size, rate, duration, percent, 1,234), T date /
     # time / datetime / clock duration, A IP / CIDR / MAC / host:port,
     # H hex / hash / uuid, V version, P path / URL, F flag, O digits and
-    # punctuation (`8,1`, `0:0`), W word (one token), X text (several
-    # tokens), R rule / box-art debris; Q (dotted quad: IPv4 or version)
-    # and U (dotted date or calendar version) count for both readings.
+    # punctuation (`8,1`, `0:0`, a range `0.00-1.00`), W word (one token),
+    # X text (several tokens), R rule / box-art debris; Q (dotted quad: IPv4
+    # or version) and U (dotted date or calendar version) count for both
+    # readings.
     function ctype(v,   lv, n, i, t, dt, anyd) {
         sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v)
         if (v == "") return "E"
@@ -55,6 +56,12 @@
         if (index(t, ":") && t ~ _RE_IP6) return "A"
         if (t ~ /^0x[0-9a-f]+$/ || (length(t) >= 7 && t ~ /^[0-9a-f]+$/ && t ~ /[a-f]/ && t ~ /[0-9]/) || t ~ _RE_UUID) return "H"
         if (t ~ _RE_NUM) return "N"
+        # an interval of two decimals written to one precision, the first no
+        # greater than the second (iperf3's `0.00-1.00`), is a range, not a
+        # version (PV-065): digits and punctuation, as `8,1` is. A version
+        # that only looks like one keeps its kind when its second number is
+        # the smaller (debianutils' `5.7-0.5`) or the precisions differ.
+        if (t ~ /^[0-9]+\.[0-9]+-[0-9]+\.[0-9]+$/ && crange(t)) return "O"
         if (t ~ _RE_VER) return "V"
         if (t ~ /^(\/|~\/|~$|\.\.?\/|[a-z]:\\|\\\\)/ || index(t, "://")) return "P"
         if (t ~ /^(yes|no|true|false|on|off|y|n|t|f|enabled|disabled|\+|ok)$/) return "F"
@@ -62,6 +69,13 @@
         # (`8,1`, `0:0`, a date cut short as `2026-10-`)
         if (t !~ /[a-z]/ && t ~ /[0-9]/) return "O"
         return "W"
+    }
+    # crange(t): `A-B`, two decimals of the same number of decimal places,
+    # A <= B (t already matched D-D)
+    function crange(t,   i, a, b) {
+        i = index(t, "-"); a = substr(t, 1, i - 1); b = substr(t, i + 1)
+        if (length(a) - index(a, ".") != length(b) - index(b, ".")) return 0
+        return (a + 0 <= b + 0)
     }
     # every octet of a dotted quad is at most 255
     function ip4ok(t,   q, k, j) {
