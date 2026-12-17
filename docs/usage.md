@@ -978,9 +978,15 @@ up to `PROVOST_LOCK_TIMEOUT`.
 - `-j N` / `--jobs N` parses at most `N` files at a time (default: the CPUs,
   at most 16). `--llm` parses one at a time, so a template Claude writes for a
   tool is written once, not once per file.
-- Every file is checked before anything is filed. An empty file is skipped
-  with a note; one that is too large or fails to parse is reported and the
-  rest are still filed. The exit status is 1 if any file was not captured.
+- Every file is checked before anything is filed: one that is missing, not a
+  regular file, or cannot be read refuses the whole batch, by name, and
+  nothing is filed. An empty file, or one of nothing but `#%` prologue lines
+  (a fleet wrapper's header with no answer under it), is skipped with a note.
+  One over `PROVOST_MAX_INPUT` is kept whole by hash and captured truncated,
+  with a note, as `provost FILE` would; under `--refuse-oversize` it is
+  reported as too large and not captured. One that fails to parse is reported.
+  The rest are still filed. The exit status is 1 if any file was not
+  captured.
 
 For a wrapper that captures a fleet, write one file per host, open each with
 `#% host=NAME` (and anything else worth a column), and pass

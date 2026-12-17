@@ -637,6 +637,12 @@ _sha256 () {
 # sha256 and size of RAW, before any change, are kept beside it in
 # IN.received ("sha256<TAB>bytes") for _ingest_store to record, and what the
 # scrub found in IN.redacted ("kind<TAB>n" lines, or "off"). RAW goes.
+# _only_prologue FILE — true when FILE holds nothing but '#%' prologue lines
+# and blank lines: a fleet wrapper's header with no answer under it. Such an
+# input is empty in every way that matters, and is skipped as an empty one is
+# (PV-055), not filed as a no-match capture.
+_only_prologue () { awk 'NF && !/^#%/ { found = 1; exit } END { exit found ? 1 : 0 }' "$1" 2>/dev/null; }
+
 _receive () {
     local raw="$1" in="$2" h n
     if [[ -f "$raw.oversize" ]]; then
@@ -4239,8 +4245,13 @@ options:
   --multi, --no-auto-multi, --model, --no-templates, --llm, --no-redact,
   --refuse-oversize, -q
                           as for piped input ('provost inject --help')
-  An empty input is skipped; one that cannot be read or parsed is reported and
-  the rest are filed. Exits 1 if any input was not captured, 0 otherwise.
+  Every input is checked first: one that is missing, not a regular file or
+  cannot be read refuses the batch, and nothing is filed. An empty input, or
+  one of nothing but '#%' prologue lines, is skipped; one over
+  PROVOST_MAX_INPUT is kept whole and captured truncated (under
+  --refuse-oversize: reported, not captured); one that fails to parse is
+  reported; the rest are filed. Exits 1 if any input was not captured, 0
+  otherwise.
 EOF
             ;;
         source) cat <<'EOF'
@@ -4744,7 +4755,11 @@ cmd_inject () {
     if [[ -z "$file" && -t 0 ]]; then
         usage_die "no input — pipe data into provost (cmd | provost) or give a FILE; see 'provost help'."
     fi
-    if [[ -n "$file" ]]; then [[ -f "$file" ]] || die "no such file: $file"; fi
+    if [[ -n "$file" ]]; then
+        [[ -e "$file" ]] || die "no such file: $file"
+        [[ -f "$file" ]] || die "not a regular file: $file"
+        { [[ -r "$file" ]] && { : < "$file"; } 2>/dev/null; } || die "cannot read: $file"
+    fi
 
     _ensure_workspace
     _require_on_branch
@@ -4784,6 +4799,7 @@ cmd_inject () {
         info "interrupted ($_CAP_SIG) before any input came — nothing captured." || true; exit "$_CAP_SIGRC"
     fi
     [[ -s "$in" ]] || die "no input to provost (empty)."
+    ! _only_prologue "$in" || die "no input to provost (nothing but '#%' prologue lines) — nothing captured."
     size="$(wc -c < "$in")"; size="${size//[!0-9]/}"
     (( size <= PROVOST_MAX_INPUT )) \
         || die "input too large (max $PROVOST_MAX_INPUT bytes; raise PROVOST_MAX_INPUT)."
@@ -4843,6 +4859,9 @@ cmd_run () {
     if [[ ! -s "$in" ]]; then
         if [[ -n "$_CAP_SIG" ]]; then info "interrupted ($_CAP_SIG) before the command printed anything — nothing captured." || true; exit "$_CAP_SIGRC"; fi
         info "command produced no output (rc=$rc) — nothing captured."; return "$rc"
+    fi
+    if _only_prologue "$in"; then
+        info "command printed nothing but '#%' prologue lines (rc=$rc) — nothing captured."; return "$rc"
     fi
     local name="$_O_NAME"
     # the command's name, for detection (PV-037; _ingest_parse): what was run,
@@ -4963,15 +4982,23 @@ cmd_batch () {
         || usage_die "batch files in the foreground and shows nothing: --async, --sync and --show do not apply."
     (( ${#files[@]} > 0 )) || _cmd_usage_die batch
     _check_template_opts
-    local i missing=()
+    # Every input is checked before anything is filed: one that is missing,
+    # not a regular file, or cannot be read refuses the whole batch by name
+    # (PV-055: an unreadable one used to end it with bash's own error).
+    local i f missing=() notfile=() unread=()
     for (( i = 0; i < ${#files[@]}; i++ )); do
-        [[ -f "${files[i]}" ]] || missing+=("${files[i]}")
+        f="${files[i]}"
+        if [[ ! -e "$f" ]]; then missing+=("$f")
+        elif [[ ! -f "$f" ]]; then notfile+=("$f")
+        elif [[ ! -r "$f" ]] || ! { : < "$f"; } 2>/dev/null; then unread+=("$f"); fi
         if [[ -n "${names[i]}" ]]; then
             _require_name "${names[i]}"
             [[ "${names[i]}" == unsorted ]] && usage_die "'unsorted' is reserved for the triage bucket; pick another --name."
         fi
     done
     (( ${#missing[@]} == 0 )) || die "no such file: ${missing[*]} -- nothing was captured."
+    (( ${#notfile[@]} == 0 )) || die "not a regular file: ${notfile[*]} -- nothing was captured."
+    (( ${#unread[@]} == 0 )) || die "cannot read: ${unread[*]} -- nothing was captured."
     if [[ -n "${PROVOST_PLUGIN_DIR:-}" && ! -d "$PROVOST_PLUGIN_DIR" ]]; then
         die "plugin strategy dir not found: $PROVOST_PLUGIN_DIR"
     fi
@@ -4992,15 +5019,22 @@ cmd_batch () {
     local ceil="$broot/ceilings.tsv"
     _ceil_table_write "$ceil" || true
     local -a todo=()
-    # Stage each input as inject does: bounded by PROVOST_MAX_INPUT, CRs
-    # stripped. An empty one is said and skipped, as `run` skips a command
-    # that printed nothing; an oversized one is an error for that input.
+    # Stage each input as inject does, CRs stripped. An empty one, or one of
+    # nothing but '#%' prologue lines, is said and skipped, as `run` skips a
+    # command that printed nothing. Over PROVOST_MAX_INPUT: under keep (the
+    # default) _take_file keeps the whole input by hash and passes on its
+    # head, so it is captured truncated, with a note; under refuse
+    # (--refuse-oversize) it is reported as too large here and not captured,
+    # and the rest are still filed.
     for (( i = 0; i < ${#files[@]}; i++ )); do
         d="$broot/$i"; mkdir -p "$d"
         _take_file "${files[i]}" "$d/in.raw" "$d"
         _receive "$d/in.raw" "$d/in.txt"
         if [[ ! -s "$d/in.txt" ]]; then
             info "${files[i]}: empty -- nothing captured."; skipped=$((skipped + 1)); continue
+        fi
+        if _only_prologue "$d/in.txt"; then
+            info "${files[i]}: nothing but '#%' prologue lines -- nothing captured."; skipped=$((skipped + 1)); continue
         fi
         size="$(wc -c < "$d/in.txt")"; size="${size//[!0-9]/}"
         if (( size > PROVOST_MAX_INPUT )); then

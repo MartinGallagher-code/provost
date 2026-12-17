@@ -4328,6 +4328,43 @@ check "...and counted" "secret(s) scrubbed" "$em_out"
 check_not "...the count is not zero" " 0 secret(s) scrubbed" "$em_out"
 fi
 
+if _part batch-inputs; then
+# batch refuses an input it cannot read, by name and before filing anything,
+# as it does a missing one; and an input of nothing but '#%' prologue lines
+# is empty, for batch, FILE and piped input alike (PV-055).
+BID="$(mktemp -d)"; BIWS="$BID/.bi"
+printf 'a b\n1 2\n' > "$BID/one.txt"; printf 'c d\n3 4\n' > "$BID/two.txt"
+mkdir "$BID/adir"; mkfifo "$BID/fifo" 2>/dev/null || true
+bi () { PROVOST_WORKSPACE="$BIWS" "$PROVOST" "$@" 2>&1; echo "rc=$?"; }
+bi_out="$(bi batch "$BID/one.txt" "$BID/adir" "$BID/two.txt")"
+check "a directory in a batch is refused by name" "not a regular file: $BID/adir -- nothing was captured." "$bi_out"
+check "...exit 1" "rc=1" "$bi_out"
+check_not "...not with bash's own error" "line " "$bi_out"
+check "...and nothing was filed" "no captures yet" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>&1)"
+if [[ -p "$BID/fifo" ]]; then
+    check "a FIFO in a batch is refused the same way" "not a regular file: $BID/fifo" "$(bi batch "$BID/one.txt" "$BID/fifo")"
+fi
+if [[ "$(id -u)" != 0 ]]; then
+    printf 'e f\n5 6\n' > "$BID/locked.txt"; chmod 000 "$BID/locked.txt"
+    bi_out="$(bi batch "$BID/one.txt" "$BID/locked.txt" "$BID/two.txt")"
+    check "an unreadable file in a batch is refused by name" "cannot read: $BID/locked.txt -- nothing was captured." "$bi_out"
+    check "...exit 1" "rc=1" "$bi_out"
+    check "...and nothing was filed" "no captures yet" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>&1)"
+    check "provost FILE refuses it too" "cannot read: $BID/locked.txt" "$(bi "$BID/locked.txt")"
+    chmod 644 "$BID/locked.txt"
+fi
+printf '#%% host=n01\n#%% rack=r1\n\n' > "$BID/pro.txt"
+bi_out="$(bi batch "$BID/pro.txt" "$BID/one.txt")"
+check "a prologue-only input in a batch is skipped with a note" "pro.txt: nothing but '#%' prologue lines -- nothing captured." "$bi_out"
+check "...the others are filed" "batch: 1 input(s) -> capture c0001, one commit; 1 empty." "$bi_out"
+check_not "...nothing goes to unsorted" "unsorted" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" ls 2>&1)"
+check "provost FILE of prologue only captures nothing" "nothing but '#%' prologue lines" "$(bi "$BID/pro.txt")"
+check "piped prologue only captures nothing" "nothing but '#%' prologue lines" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" < "$BID/pro.txt" 2>&1)"
+check "run printing prologue only captures nothing" "nothing but '#%' prologue lines" "$(bi run cat "$BID/pro.txt")"
+check "...and the store still holds one capture" "1" "$(PROVOST_WORKSPACE="$BIWS" "$PROVOST" log 2>/dev/null | grep -c '^c0')"
+check "a prologue with data under it is still captured" "ok c0002" "$(printf '#%% host=n01\na b\n1 2\n' | bi --sync)"
+fi
+
 if [[ -z "${PROVOST_SMOKE_PART:-}" ]]; then
     # one job (PROVOST_TEST_JOBS=1): the variants, each in a process of its own
     for v in "${SMOKE_VARIANTS[@]}"; do
