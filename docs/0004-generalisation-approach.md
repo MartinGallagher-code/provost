@@ -1,9 +1,9 @@
 # Design note 0004 — How provost should get better on output it has never seen
 
-- **Status:** Proposed, 2026-11-10. **Waiting for the owner to pick an option**
-  (PV-006). When the pick is made it is recorded here, in `HANDOFF.md` and in
+- **Status:** Proposed, 2026-11-10. **Waiting for the owner to pick an option.**
+  When the pick is made it is recorded here, in `HANDOFF.md` and in
   `CHANGELOG.md`, and its follow-up work is filed as tickets.
-- **Ticket:** PV-006 (HANDOFF "Next steps" 1 and 0h).
+- **Plan:** HANDOFF "Next steps" 1 and 0h.
 - **Evidence:** round 4
   ([benchmark](benchmark-2026-10-20-generalisation-round4.md)), round 5
   ([benchmark](benchmark-2026-11-04-generalisation-round5.md)) and `--llm`
@@ -68,7 +68,7 @@ gate.
 
 It turns some FAILs into PARTIALs (3 to 12 points) and never adds a PASS. Run
 on every input, it did more harm than good on round 5. As a capture fallback
-on round 4 it made 2 rescues, filed 1 wrong table and missed 6 (PV-013).
+on round 4 it made 2 rescues, filed 1 wrong table and missed 6.
 **Verdict:** keep it as it is. It helps a little at the margin, but it is
 not an approach.
 
@@ -128,7 +128,7 @@ check.
 | `--llm` where coverage < 95, consistency < 95 or unjudged | 49 / 48 / 10 | 53 / 46 / 8 |
 | **D′: `--llm` first, on every input** (what `PROVOST_LLM=1` does today) | **87 / 18 / 2** | **96 / 9 / 2** |
 
-- **`--model`:** no gain on either round. **Verdict: no.** PV-012's arbiter
+- **`--model`:** no gain on either round. **Verdict: no.** The LM's arbiter
   has a ceiling of 5 more PASS on round 5.
 - **`--llm` as a fallback for held captures:** fixes almost everything it
   reaches, but the gate holds only 7 to 18 captures a round, so it adds 6 to
@@ -139,15 +139,14 @@ check.
 - **What D′ costs:**
   - It needs a key and a network.
   - Each new tool's capture leaves the machine once (up to 400 lines and 64
-    KB; larger ones are not sent). PV-019 adds local
-    endpoints and a mode that never sends a capture off the box, and PV-033
-    adds redaction.
+    KB; larger ones are not sent). Local endpoints and a mode that never
+    sends a capture off the box are planned, and so is redaction.
   - About 4 to 5 cents per new tool.
   - Second captures have been measured only on round 4. Round 6 should
     measure them again.
 - **"Default" cannot mean on for everyone:** some sites have no key and no
-  network, including the HPC sites PV-030 was for. It can mean: on whenever a
-  key or endpoint is configured.
+  network, including the HPC sites the HPC benchmark parsers were written
+  for. It can mean: on whenever a key or endpoint is configured.
 
 ## Recommendation: C and D′ together
 
@@ -156,9 +155,10 @@ alone never adds a PASS. D′ alone does nothing for a site that cannot send
 output to a model.
 
 1. **D′ is how provost gets things right on tools it has never seen.**
-   `--llm` runs first whenever a key or a local endpoint is configured (PV-019
-   first, so a misconfiguration can never send a capture off the box). Its
-   templates are stored and reused offline, as today.
+   `--llm` runs first whenever a key or a local endpoint is configured
+   (local endpoints and the offline mode first, so a misconfiguration can
+   never send a capture off the box). Its templates are stored and reused
+   offline, as today.
 2. **C is what provost says when it has no template.** Hold for triage when
    coverage is under 95 or consistency is unjudged (the middle row: 27 to 28
    held, the filed-wrong rate down to 20–26%). Make the held message say what
@@ -175,12 +175,12 @@ output to a model.
 
 | pick | tickets to file (titles) |
 |---|---|
-| A | none new; PV-013 is that work |
+| A | none new; retuning auto-multi's guards is that work |
 | B | "Re-rank candidate strategies by coverage and consistency, measured on round 6" |
 | C | "Hold parses under 95% coverage or with unjudged consistency for triage"; "Say in the held message what would file a held capture" |
-| D′ | "Turn --llm on whenever a key or local endpoint is configured" (after PV-019, with PV-033); "Ship a template library for the corpus's tools" (plan 2026-10-27 step 5) |
+| D′ | "Turn --llm on whenever a key or local endpoint is configured" (after local endpoints and the offline mode, with redaction); "Ship a template library for the corpus's tools" (plan 2026-10-27 step 5) |
 | any | "Build and freeze generalisation round 6 before the next change is measured" |
 
-PV-007 (`--llm` over the held captures) is mostly answered: held captures
-rated 14 / 3 / 1 (round 4) and 6 / 1 / 0 (round 5). Whether to close it is
-part of the pick.
+Running `--llm` over the held captures is mostly answered: held captures
+rated 14 / 3 / 1 (round 4) and 6 / 1 / 0 (round 5). Whether that work is
+done is part of the pick.

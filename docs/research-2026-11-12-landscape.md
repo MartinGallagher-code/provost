@@ -1,46 +1,46 @@
 # Tools near provost, and what provost should do next (2026-11-12)
 
-- **Ticket:** PV-036, "search the internet to see what else this product should be doing".
+- **The request:** "search the internet to see what else this product should be doing".
 - **provost as compared:** main @ 90e44bf, version 2.19.0. Every claim about provost below was checked in the code or by running it, and says how.
 - **Other tools:** read from their own documentation, repositories, package indexes or papers on 2026-11-12. Every link's HTTP status is in the [link check](#link-check) at the end.
-- **The owner's answers.** The owner's note on PV-036 was "Do your best", followed by "then, work the ticket". That was taken as the ticket's suggested answers to its five questions:
-  1. a report plus at most five new Backlog tickets;
+- **The brief.** The owner's answer to the five scoping questions was "Do your best". That was taken as the suggested answers, so the brief was:
+  1. a report plus at most five recommendations;
   2. favour both users: the general user (sysadmins, SREs, network engineers) and the HPC test-and-evaluation user;
-  3. no changes to provost's shape: those are listed here, not filed;
-  4. gaps that belong to quarterdeck or Meridian Commander are listed here, not filed;
+  3. no changes to provost's shape: those are listed here only;
+  4. gaps that belong to quarterdeck or Meridian Commander are listed here only;
   5. the report is kept here, as a docs page with a patch bump.
 
 ## The short answer
 
-**The top recommendation is [PV-037](#pv-037-use-the-command-name-and-stop-one-tools-parser-reading-anothers).**
+**The top recommendation is [recommendation 1](#1-use-the-command-name-and-stop-one-tools-parser-reading-anothers).**
 - **What is wrong:** when provost files a command's output, a parser written for one tool often wins on another tool's output. Nothing in CI can see it.
   - In full mode, the mode every capture uses, 94 of the 3,733 corpus inputs are claimed by a bespoke strategy written for a different tool. 60 of those are one strategy, `pkg-config`. It files `netstat -anp`, `ip -br addr`, `poetry show` and `gluster volume status` as two columns, `name` and `description`.
   - The corpus gate tests only `--generic` mode, so it never sees this.
   - jc, ntc-templates and Genie choose a parser from the command's name. provost knows the name (`provost run netstat -anp`) and does not pass it to the engine.
 - **The fix:** pass the command name to the engine, narrow `pkg-config`'s detector, and check full mode in CI.
 
-**The four others filed, in rank order:**
+**The four others recommended, in rank order:**
 
-| Rank | Ticket | Gap | Who needs it | Size |
+| Rank | Recommendation | Gap | Who needs it | Size |
 |---|---|---|---|---|
-| 1 | **PV-037** (high) | Use the command name; stop one tool's parser reading another's; check full mode in CI | everyone | M |
-| 2 | **PV-038** (high) | Keep what an interrupted `provost run` had captured. Today Ctrl-C or a scheduler's SIGTERM keeps nothing | both: `ping`, `tail -f`, `iostat 1`; jobs ended at walltime | S–M |
-| 3 | **PV-039** | Hand-written templates applied without `--llm`, documented, with `provost template test` and a regex time limit; TextFSM as an option | network engineers, sites with in-house tools, sites with no LLM | M |
-| 4 | **PV-040** | Record each column's type once, at capture; store it and show it | everyone who reads the data | M |
-| 5 | **PV-041** (low) | `provost show --format csv\|json\|ndjson\|md`, `--capture latest`, and a "Getting data out" section | general user, scripts | S |
+| 1 | **Command name** (high) | Use the command name; stop one tool's parser reading another's; check full mode in CI | everyone | M |
+| 2 | **Interrupted run** (high) | Keep what an interrupted `provost run` had captured. Today Ctrl-C or a scheduler's SIGTERM keeps nothing | both: `ping`, `tail -f`, `iostat 1`; jobs ended at walltime | S–M |
+| 3 | **Hand-written templates** | Hand-written templates applied without `--llm`, documented, with `provost template test` and a regex time limit; TextFSM as an option | network engineers, sites with in-house tools, sites with no LLM | M |
+| 4 | **Column types** | Record each column's type once, at capture; store it and show it | everyone who reads the data | M |
+| 5 | **`show --format`** (low) | `provost show --format csv\|json\|ndjson\|md`, `--capture latest`, and a "Getting data out" section | general user, scripts | S |
 
 **What else the survey found:**
-- **Already in the toolchain.** quarterdeck already reads any provost dataset as `ds:NAME`. It filters (`--where`), writes CSV, JSON and NDJSON, exports OpenMetrics and Splunk HEC, follows a column across runs, and browses a store in a terminal or a browser. That answers most of what a query layer, a metrics exporter or a web UI would add to provost. provost's own docs do not say so; PV-041 fixes that.
-- **Already ticketed: 22 ideas.** Thresholds, baselines, signing, verify, units, redaction, the pandas API, HPC parsers, the manifest, `--env`, lifecycle, the store format and others are all done or ticketed (table [below](#already-ticketed)).
+- **Already in the toolchain.** quarterdeck already reads any provost dataset as `ds:NAME`. It filters (`--where`), writes CSV, JSON and NDJSON, exports OpenMetrics and Splunk HEC, follows a column across runs, and browses a store in a terminal or a browser. That answers most of what a query layer, a metrics exporter or a web UI would add to provost. provost's own docs do not say so; recommendation 5 fixes that.
+- **Already done or planned: 22 ideas.** Thresholds, baselines, signing, verify, units, redaction, the pandas API, HPC parsers, the manifest, `--env`, lifecycle, the store format and others are all done or planned (table [below](#already-done-or-planned)).
 - **Runners-up and the rest.** Nine runners-up are listed for the owner to pick from. Six ideas would change provost's shape; they are listed, each saying which decision in docs/0001 it would reverse. Four belong to quarterdeck or Meridian Commander.
 
 ## How this was done
 
-1. **provost first.** A feature map was built from the code at 90e44bf, by running each command on a scratch store and reading the dispatcher, the help text and the engines. The ticket was written against 728140f (2.4.0); fifteen tickets landed after it (PV-019 to PV-033, PV-035), so several of its leads were already closed (`show --tsv`, `--env`, `prune`, signing).
-2. **Five research passes**, one per group named in the ticket, ran in parallel. Each read only the tools' own docs, repositories, package indexes or papers. Each recorded every cited URL's HTTP status, and listed separately the pages it could not read. The five category files are attached to PV-036 (`PV-036-survey-output-parsers.md`, `-format-inference.md`, `-provenance.md`, `-tabular-cli.md`, `-benchmark-tracking.md`). Each has every tool's capability table, the exact URL each row came from, its status and the date read.
+1. **provost first.** A feature map was built from the code at 90e44bf, by running each command on a scratch store and reading the dispatcher, the help text and the engines. The request was written against 728140f (2.4.0); fifteen changes landed after it (to 2.19.0), so several of its leads were already closed (`show --tsv`, `--env`, `prune`, signing).
+2. **Five research passes**, one per group named in the request, ran in parallel. Each read only the tools' own docs, repositories, package indexes or papers. Each recorded every cited URL's HTTP status, and listed separately the pages it could not read. The five category files (output parsers, format inference, provenance, tabular CLIs, benchmark tracking) are kept with the request, not in this repository. Each has every tool's capability table, the exact URL each row came from, its status and the date read.
 3. **Parse quality** was measured on provost's own corpus. The corpus harness's report view (`bash tests/corpus/run.sh`) runs the generic and the full engine side by side on 3,733 inputs. 30 common commands that jc has dedicated parsers for were also filed with provost.
-4. **Twenty claims** that the new tickets rest on were re-fetched independently, and the key phrase was searched for in each page ([spot check](#spot-check)). All twenty were found.
-5. **Every candidate gap was checked against tickets:** every provost (PV) and provost_model (PM) ticket, open and closed; every quarterdeck (QD) ticket; QD-006's two decision tables; QD-025's survey decisions; and Meridian Commander's (MC) tickets.
+4. **Twenty claims** that the recommendations rest on were re-fetched independently, and the key phrase was searched for in each page ([spot check](#spot-check)). All twenty were found.
+5. **Every candidate gap was checked** against provost's, provost_model's, quarterdeck's and Meridian Commander's existing and planned work, done and open, and against quarterdeck's own decision records and survey.
 
 **Access limits.**
 - github.com web pages and api.github.com returned 403 through this session's proxy. Repository files were read from raw.githubusercontent.com. Issue titles and dates were read from the issues.ecosyste.ms mirror, and some issue pages were read through a fetch tool that renders them; the category files say which.
@@ -98,7 +98,7 @@ Read from the code at **main @ 90e44bf (2.19.0)**. Every row can be repeated fro
 - `qd view` and `qd web` browse a store.
 - `REF@STORE` reads another machine's store without copying it.
 
-**Meridian Commander** opens TSV and CSV in a table browser that filters and sorts (MC-007, MC-008).
+**Meridian Commander** opens TSV and CSV in a table browser that filters and sorts.
 
 provost's README and usage page say none of this: `grep -niE 'quarterdeck|\bqd\b' README.md docs/usage.md` finds two passing mentions.
 
@@ -136,7 +136,7 @@ provost show cat | head -3
 # 2  c0001    2  Proto   Recv-Q Send-Q Local Address           Foreign Address ...
 ```
 
-The generic engine reads the same file as the 7-column table that `tests/corpus/expected/netstat-anp.tsv` holds. **PV-037.**
+The generic engine reads the same file as the 7-column table that `tests/corpus/expected/netstat-anp.tsv` holds. **Recommendation 1.**
 
 ### Commands jc has a parser for
 
@@ -153,7 +153,7 @@ Each of these corpus inputs was filed with `provost --name NAME FILE`, full mode
 | `dmidecode` | colons (57) | 6 | partial |
 | `ps aux`, `lsof`, `df -h`, `crontab`, `mount`, `free`, `ss -tulpn`, `stat`, `dig`, `lscpu`, `id`, `env`, `du -h`, `lsblk`, `iptables -nvL`, `w`, `route -n`, `ip addr`, `systemctl list-units`, `traceroute`, `ping` | various | – | a usable table. The last seven keep less than all their lines: 87%, 80%, 83%, 83%, 63%, 42% and 42% coverage |
 
-So of 28 everyday commands filed (three of the 31 tried are not in the corpus), 2 come out wrong (`netstat -anp`, `ifconfig`), 1 is held (`vmstat`), 4 are partial (`uptime`, `arp -a`, `last`, `dmidecode`), and 21 give a usable table. A per-command parser fixes the wrong ones, so PV-037 (the command name) and PV-039 (templates) reach them. The partial ones are PV-006's question (the generalisation approach), which the owner has still to pick from docs/0004.
+So of 28 everyday commands filed (three of the 31 tried are not in the corpus), 2 come out wrong (`netstat -anp`, `ifconfig`), 1 is held (`vmstat`), 4 are partial (`uptime`, `arp -a`, `last`, `dmidecode`), and 21 give a usable table. A per-command parser fixes the wrong ones, so recommendations 1 (the command name) and 3 (templates) reach them. The partial ones are the question of the generalisation approach, which the owner has still to pick from docs/0004.
 
 ### Network devices
 
@@ -164,11 +164,11 @@ provost's corpus has almost no vendor network output: FRR's `vtysh` tables, and 
 | `cisco_ios_show_version.raw` | 1 record, 18 fields: `hostname`, `version`, `uptime`, `serial`, `hardware`, `config_register`, … | `text-lines`: 32 rows of one column |
 | `cisco_ios_show_interfaces.raw` | 9 records (one per interface), 42 fields each: `interface`, `link_status`, `mtu`, `bandwidth`, `input_errors`, … | `csv`: the first interface's status line (`GigabitEthernet0/0 is reset, line protocol is down (notconnect)`) taken as the header, then 249 rows of comma-split prose, at 96% coverage, so the gate passed it |
 
-**PV-039** makes a template (or a TextFSM file) usable without `--llm`.
+**Recommendation 3** makes a template (or a TextFSM file) usable without `--llm`.
 
 ## The tools
 
-Over 50 tools, in 44 rows, across the five groups the ticket named. The category files attached to PV-036 have each one's capability table.
+Over 50 tools, in 44 rows, across the five groups the request named. The five category files, kept with the request and not in this repository, have each one's capability table.
 
 | Group | Tool | Licence | Latest release (date) | How it runs | Docs read |
 |---|---|---|---|---|---|
@@ -223,41 +223,41 @@ For each tool: what it does that provost does not, and what provost does that it
 
 | Tool | Does, provost does not | provost does, it does not |
 |---|---|---|
-| jc | Picks the parser from the command (`jc netstat -anp`; PV-037). A typed schema per parser, with numbers as numbers (PV-040). JSON on stdout for `jq` (PV-041). 198 hand-written parsers, `ifconfig` and `uptime` among them. Streaming JSON Lines parsers | Detects the format with no parser named; keeps every run in git with its raw input; diff, search and time travel across runs; redaction, signing, units; `--llm` for a tool jc has no parser for |
-| TextFSM / ntc-templates | A template language people write and share; 977 network templates indexed by platform and command; a `.raw` and `.yml` test per template; `-> Error` so that every line is accounted for (PV-039; strict mode is runner-up R4) | Detection without naming a template; works on any tool's output, not only network devices; storage, history and provenance |
+| jc | Picks the parser from the command (`jc netstat -anp`; recommendation 1). A typed schema per parser, with numbers as numbers. JSON on stdout for `jq`. 198 hand-written parsers, `ifconfig` and `uptime` among them. Streaming JSON Lines parsers | Detects the format with no parser named; keeps every run in git with its raw input; diff, search and time travel across runs; redaction, signing, units; `--llm` for a tool jc has no parser for |
+| TextFSM / ntc-templates | A template language people write and share; 977 network templates indexed by platform and command; a `.raw` and `.yml` test per template; `-> Error` so that every line is accounted for (recommendation 3; strict mode is runner-up R4) | Detection without naming a template; works on any tool's output, not only network devices; storage, history and provenance |
 | TTP | Templates that look like the output, with `{{ var }}`; lookup tables; validation with Cerberus or YANG; output to Excel or Jinja2 | Detection; storage; provost's gate holds a doubtful parse instead of returning it |
 | Genie / pyATS | 6,483 commands' parsers, each validated against a schema; `genie learn` and `genie diff` across snapshots, ignoring counters and timestamps by default (R1) | Not tied to Cisco; a store; signing |
 | nushell | Structured pipelines over any table: `where`, `sort-by`, `group-by`, `detect columns --guess`, `@structured` per command | Keeps every run; provenance; a detection engine of 274 strategies |
 | osquery | SQL over OS state; scheduled queries with differential (added and removed) results | Any command's output, not a fixed set of 294 tables; nothing installed as a daemon |
-| ConvertFrom-String | Learns a parser from marked examples and caches what it learned (PV-039 takes the "write it once, reuse it" half) | Runs anywhere; open source; detection |
+| ConvertFrom-String | Learns a parser from marked examples and caches what it learned (recommendation 3 takes the "write it once, reuse it" half) | Runs anywhere; open source; detection |
 | Slurp'it, Netmiko | An LLM writes TextFSM; one switch to parse a device's output with TextFSM, TTP or Genie | provost's `--llm` writes, repairs and reviews its own templates, and refuses to send a capture in offline mode |
 | Drain3, logparser | Online template mining over log streams; GA/PA/FGA/FTA accuracy metrics on Loghub | Tables, not log templates; per-capture storage |
-| LLM log parsers | Template caching with merge at ≥0.8 similarity; per-dataset cost figures | Already has caching (stored templates), verification (the gate), repair (PV-008), review (PV-009), offline mode (PV-019) and a usage log (`PROVOST_LLM_LOG`) |
-| Grok, Vector, Fluent Bit | Named pattern libraries with inline types; `vector test` unit tests; a regex time or step limit (PV-039); multiline assembly (R7); failed parses routed with a reason | Detection; storage. A failed parse is held in `unsorted` with its reason (`provost triage`), as Vector's `reroute_dropped` does |
+| LLM log parsers | Template caching with merge at ≥0.8 similarity; per-dataset cost figures | Already has caching (stored templates), verification (the gate), repair, review, offline mode and a usage log (`PROVOST_LLM_LOG`) |
+| Grok, Vector, Fluent Bit | Named pattern libraries with inline types; `vector test` unit tests; a regex time or step limit; multiline assembly (R7); failed parses routed with a reason | Detection; storage. A failed parse is held in `unsorted` with its reason (`provost triage`), as Vector's `reroute_dropped` does |
 | DVC | `metrics diff` with a change column (R1); experiments; remotes | Parses raw output into tables; signing; redaction |
-| DataLad | `run`/`rerun` with declared inputs and outputs (R3); `--on-cmd-failure` keeps a failed run's output (PV-038) | Parsing; one command to capture; `verify` with input hashes |
-| git-annex | Large files by reference with special remotes; `fsck --incremental` | Already has oversize inputs by hash (PV-021) and `verify` (PV-026) |
+| DataLad | `run`/`rerun` with declared inputs and outputs (R3); `--on-cmd-failure` keeps a failed run's output | Parsing; one command to capture; `verify` with input hashes |
+| git-annex | Large files by reference with special remotes; `fsck --incremental` | Already has oversize inputs by hash and `verify` |
 | Dolt | SQL with `AS OF`; row-level history and `blame`; `diff --where` (R1) | Parsing; capture; plain files any tool can read |
-| lakeFS | Pre-commit hooks that can reject a commit; per-branch retention | Already has retention by policy (PV-029); runs with no server |
+| lakeFS | Pre-commit hooks that can reject a commit; per-branch retention | Already has retention by policy; runs with no server |
 | sqlite-utils, Datasette | SQL over CSV and JSON with no import step; a JSON API; facets; a web UI | Parsing raw command output; history per capture |
 | W3C PROV, RO-Crate | A standard provenance export, readable by other tools (R2) | Already records the same facts: command, input and output hashes, operator, time, environment, manifest |
 | ReproZip, Sumatra, noWorkflow | Trace a run's files; pack and re-run elsewhere (R3) | Parsing; a store |
-| Miller, csvkit, xsv, qsv | Filter, sort, join and stats by column; CSV, JSON and Markdown out (PV-041); `describe`, `csvstat` and `qsv schema` show types (PV-040); `--fw` for aligned columns with spaces in values | Detects 274 formats, not only delimited ones; keeps history |
+| Miller, csvkit, xsv, qsv | Filter, sort, join and stats by column; CSV, JSON and Markdown out; `describe`, `csvstat` and `qsv schema` show types; `--fw` for aligned columns with spaces in values | Detects 274 formats, not only delimited ones; keeps history |
 | VisiData | An interactive table UI | Covered by `qd view` and Meridian Commander |
-| DuckDB, q, trdsql, clickhouse-local | SQL over files and stdin; `sniff_csv` returns a pinned reader; Parquet out | Shape change; DuckDB already reads the store's TSV (PV-041's docs) |
-| ReFrame | Per-metric references with thresholds; `--performance-compare` over history (p95, MAD); a results database (DuckDB in 4.11) | provost files ReFrame perflogs (PV-030) and has a ReFrame recipe (PV-023); comparison is quarterdeck's (QD-009, QD-030) |
-| Ramble, Benchpark, Pavilion2, JUBE | Figure-of-merit regexes declared per application, with derived values and statistics per pattern (PV-039's templates are the provost form) | Detection without declaring anything |
-| XALT, Sacred | A start record, an INTERRUPTED status, a heartbeat (PV-038) | Parses the output; a run's record is a signed git commit |
-| MLflow | A tracking server, UI and search API; units and direction per metric (asked in MLflow #25377) | Runs with no server; units are PV-032; direction is quarterdeck's (listed below) |
+| DuckDB, q, trdsql, clickhouse-local | SQL over files and stdin; `sniff_csv` returns a pinned reader; Parquet out | Shape change; DuckDB already reads the store's TSV |
+| ReFrame | Per-metric references with thresholds; `--performance-compare` over history (p95, MAD); a results database (DuckDB in 4.11) | provost files ReFrame perflogs and has a ReFrame recipe; comparison is quarterdeck's (baselines, peers and change points) |
+| Ramble, Benchpark, Pavilion2, JUBE | Figure-of-merit regexes declared per application, with derived values and statistics per pattern (recommendation 3's templates are the provost form) | Detection without declaring anything |
+| XALT, Sacred | A start record, an INTERRUPTED status, a heartbeat | Parses the output; a run's record is a signed git commit |
+| MLflow | A tracking server, UI and search API; units and direction per metric (asked in MLflow #25377) | Runs with no server; units are `--units base`; direction is quarterdeck's (listed below) |
 | node_exporter, OpenMetrics | Metrics exposition | Covered by `qd export --format openmetrics` |
 
 ## Every gap, and what was decided
 
-### Filed (five new Backlog tickets, none worked)
+### Recommended (five, none yet done)
 
 Each kept gap names who needs it, the evidence (which tools have it, kept apart from any demand seen), its size, and whether it fits docs/0001.
 
-#### PV-037: use the command name, and stop one tool's parser reading another's
+#### 1. Use the command name, and stop one tool's parser reading another's
 
 - **Who:** everyone; it is silent, so nobody knows to ask.
 - **Evidence (tools):** jc's magic syntax picks the parser from the command; ntc-templates' `index` and Genie's `device.parse("show …")` are keyed by command.
@@ -265,15 +265,15 @@ Each kept gap names who needs it, the evidence (which tools have it, kept apart 
 - **Demand:** jc's tracker shows a steady stream of per-command parser requests (22 of its 116 most recent issues carry the `new-parser` label; issues.ecosyste.ms). No outside demand was found for this exact fix, because users cannot see the fault.
 - **Size:** M. **Fits docs/0001:** yes; it is the detect step done better.
 
-#### PV-038: keep what an interrupted run had captured
+#### 2. Keep what an interrupted run had captured
 
 - **Who:** both users. Commands stopped by Ctrl-C by design (`ping`, `tail -f`, `iostat 1`, `tcpdump`); every Slurm job ended at walltime (SIGTERM, then SIGKILL after `KillWait`, 30 s by default; <https://slurm.schedmd.com/slurm.conf.html>).
-- **Evidence (tools):** XALT's start record; Sacred's INTERRUPTED and TIMED_OUT statuses and heartbeat; DataLad's `--on-cmd-failure` (1.6.3); quarterdeck already chose this for itself (QD-027).
+- **Evidence (tools):** XALT's start record; Sacred's INTERRUPTED and TIMED_OUT statuses and heartbeat; DataLad's `--on-cmd-failure` (1.6.3); quarterdeck already chose this for itself.
 - **Evidence (provost):** tried with a harness that signals `provost run --show`'s whole process group. SIGINT: exit 130, nothing filed; SIGTERM: exit 143, nothing filed. The pipe form also filed nothing. The command's own summary-on-SIGINT was lost too.
 - **Demand:** DataLad #7902, which led to `--on-cmd-failure`; Sacred's statuses exist because runs die.
 - **Size:** S–M. **Fits:** yes.
 
-#### PV-039: hand-written templates without `--llm`, a test command, and a regex time limit
+#### 3. Hand-written templates without `--llm`, a test command, and a regex time limit
 
 - **Who:** network engineers (no Cisco, Junos or EOS in the corpus); sites with their own tools; sites where no LLM may be used.
 - **Evidence (tools):**
@@ -285,10 +285,10 @@ Each kept gap names who needs it, the evidence (which tools have it, kept apart 
   - ntc-templates' FAQ: "no longer considering additional template requests";
   - nushell #16092, which asked for per-command parsing schemas;
   - Drain3 #82 and logparser #128, #70 and #39, which asked to freeze or reuse learned templates.
-- **Size:** M (L with TextFSM). **Fits:** yes. A template is a parser. `provost template test` is a new verb, but not one docs/0001 cut; PV-039 asks the owner.
+- **Size:** M (L with TextFSM). **Fits:** yes. A template is a parser. `provost template test` is a new verb, but not one docs/0001 cut; recommendation 3 leaves that to the owner.
 - **Licence:** TextFSM and ntc-templates are Apache-2.0, usable as an optional dependency and as data under GPL-3.0-or-later.
 
-#### PV-040: record each column's type
+#### 4. Record each column's type
 
 - **Who:** everyone who reads the data: `provost_data`, `stats`, quarterdeck, Meridian Commander.
 - **Evidence (tools):**
@@ -296,9 +296,9 @@ Each kept gap names who needs it, the evidence (which tools have it, kept apart 
   - jc publishes a typed schema per parser; Genie validates each parse against one.
 - **Evidence (provost):** docs/0001 promises "a clean, typed dataset". The engine types every cell (`extract/lib/_discovery.sh:1393`) and keeps only a percentage, then `stats` and `load_df` guess again, differently.
 - **Demand:** jc #530, which asked for declarative type conversion (closed, not planned); sqlite-utils' `--type` override.
-- **Size:** M. **Fits:** yes. The type is an addition to the store format, under PV-022's rules.
+- **Size:** M. **Fits:** yes. The type is an addition to the store format, under the store format's rules.
 
-#### PV-041: `show --format`, `--capture latest`, and "Getting data out"
+#### 5. `show --format`, `--capture latest`, and "Getting data out"
 
 - **Who:** the general user scripting with `jq`, and CI jobs.
 - **Evidence (tools):**
@@ -309,77 +309,77 @@ Each kept gap names who needs it, the evidence (which tools have it, kept apart 
 - **Demand:** jc #622 (a TSV parser, so people could get TSV into JSON). Popularity is not counted.
 - **Size:** S. **Fits:** yes. It also writes down the routes to SQL, metrics and a browser that the toolchain already has, so none of those has to come into provost.
 
-### Runners-up: kept, not filed (the cap is five), best first
+### Runners-up: kept, not recommended (the cap is five), best first
 
 | # | Gap | Who does it | Where it would go |
 |---|---|---|---|
 | R1 | A keyed `diff`: rows matched on a key column, with changed cells shown and volatile columns (counters, timestamps) ignored. provost's `diff` lists the rows only A filed and only B filed, so a changed counter shows a whole row twice | Genie `diff` (default excludes), Dolt `diff --where --skinny`, DVC `metrics diff`; `qd diff --key --tolerance` does it for qd's runs | provost |
-| R2 | Export a capture's provenance as W3C PROV or an RO-Crate Process Run Crate | PROV, RO-Crate, runcrate | provost (`export`), or quarterdeck's `qd report` (QD-021) |
+| R2 | Export a capture's provenance as W3C PROV or an RO-Crate Process Run Crate | PROV, RO-Crate, runcrate | provost (`export`), or quarterdeck's `qd report` |
 | R3 | `provost rerun ID`: run a capture's recorded command again, then diff | DataLad `rerun`, Sumatra `repeat` | provost; a new verb (docs/0001 cut `process`/`reprocess`, which re-parsed rather than re-ran) |
-| R4 | A strict mode in which every input line must be read or be decoration, for tool-specific parsers too (the gate exempts them today) | TextFSM `^. -> Error`, ntc's FAQ | provost (gate); with PV-006 |
+| R4 | A strict mode in which every input line must be read or be decoration, for tool-specific parsers too (the gate exempts them today) | TextFSM `^. -> Error`, ntc's FAQ | provost (gate); with the generalisation approach (`docs/0004`) |
 | R5 | A cron and systemd-timer recipe for periodic capture, as docs, with `watch` staying cut | osquery scheduled queries | provost docs |
-| R6 | Group lines by a shape fingerprint before `--llm` writes a template, and merge near-duplicate templates | Elastic Streams, LILAC, AdaParser | provost `--llm`; with PV-007 |
-| R7 | Multi-line records in a template (a value carried down into the rows under it) | TextFSM `Filldown`, Fluent Bit multiline | PV-039's follow-up |
-| R8 | A heartbeat during a long capture | Sacred | provost, after PV-038 |
-| R9 | Record a fetched input's source URL and checksum | DVC `import-url`, git-annex `addurl` | provost manifest keys (PV-020's profile) |
+| R6 | Group lines by a shape fingerprint before `--llm` writes a template, and merge near-duplicate templates | Elastic Streams, LILAC, AdaParser | provost `--llm`; with rating `--llm` templates |
+| R7 | Multi-line records in a template (a value carried down into the rows under it) | TextFSM `Filldown`, Fluent Bit multiline | Recommendation 3's follow-up |
+| R8 | A heartbeat during a long capture | Sacred | provost, after recommendation 2 |
+| R9 | Record a fetched input's source URL and checksum | DVC `import-url`, git-annex `addurl` | provost manifest keys |
 
-### Changes to provost's shape: listed, not filed
+### Changes to provost's shape: listed here only
 
 Each would reverse docs/0001's "one workflow" (pipe in, detect, tidy, analyse), or add a long-running process.
 
 | Gap | Who does it | What it reverses, and why not now |
 |---|---|---|
-| A SQL or query layer | DuckDB, q, trdsql, sqlite-utils `memory`, Dolt, osquery | Adds a second workflow. `qd show ds:NAME --where` filters already, and DuckDB reads the store's TSV directly (PV-041 documents both) |
-| A web UI or JSON API | Datasette, MLflow | A server; `qd web` exists, localhost-only with a token beyond (QD-017) |
+| A SQL or query layer | DuckDB, q, trdsql, sqlite-utils `memory`, Dolt, osquery | Adds a second workflow. `qd show ds:NAME --where` filters already, and DuckDB reads the store's TSV directly (documents both) |
+| A web UI or JSON API | Datasette, MLflow | A server; `qd web` exists, localhost-only with a token beyond |
 | An MCP server or agent skill | `mlr mcp`, qsv's MCP build | A server; new in Miller 6.20. Worth watching, not yet asked for |
 | Periodic capture (`watch`) | osquery scheduled queries | Reverses the `watch` cut. A cron recipe (R5) gives the same without a daemon |
-| Store sync between machines | DVC remotes, DataLad siblings, Dolt `push`/`pull`, lakeFS | Reverses the `push`/`pull` cut. `export`/`import` exist, and qd's `REF@STORE` reads a remote store in place (QD-002) |
-| A filter mode that parses and prints but files nothing | jc | Reverses "every capture is a commit". PV-041's `show --capture latest --format json` gives the same output, with the capture kept |
+| Store sync between machines | DVC remotes, DataLad siblings, Dolt `push`/`pull`, lakeFS | Reverses the `push`/`pull` cut. `export`/`import` exist, and qd's `REF@STORE` reads a remote store in place |
+| A filter mode that parses and prints but files nothing | jc | Reverses "every capture is a commit". Recommendation 5's `show --capture latest --format json` gives the same output, with the capture kept |
 
-### Belongs to another project: listed, not filed
+### Belongs to another project: listed here only
 
 | Gap | Who does it | Project |
 |---|---|---|
-| A metric's direction (higher or lower is better) and a suggested reference from history | MLflow #25377, ReFrame references | quarterdeck (`qd check`, `qd peers`; QD-028, QD-009) |
-| Compare a run with its own last N days as a percentile (`compare:p95:30d`) | ReFrame | quarterdeck (QD-009, QD-030) |
-| Read PV-040's column types once they exist | – | quarterdeck's store reader (QD-031) |
-| Show PV-040's column types in the table browser | VisiData, Datasette | Meridian Commander (after MC-007, MC-008) |
+| A metric's direction (higher or lower is better) and a suggested reference from history | MLflow #25377, ReFrame references | quarterdeck (`qd check`, `qd peers`) |
+| Compare a run with its own last N days as a percentile (`compare:p95:30d`) | ReFrame | quarterdeck (baselines and peers, change points) |
+| Read the column types of recommendation 4 once they exist | – | quarterdeck's store reader |
+| Show the column types of recommendation 4 in the table browser | VisiData, Datasette | Meridian Commander (after its table browser) |
 
-### Already ticketed
+### Already done or planned
 
-Each came up in the survey, from at least one tool above, and is already a provost or quarterdeck ticket, done or open. None of it was filed again.
+Each came up in the survey, from at least one tool above, and is already in provost or quarterdeck, done or planned. None of it is recommended again.
 
 | Seen in | What it is | Where it already is |
 |---|---|---|
-| ReFrame, Ramble and Pavilion2 thresholds; Benchpark's success criteria | pass/fail against limits | QD-010 and QD-028 (`qd check`, waivers, tolerance); `provost stats --threshold` |
-| MLflow and DVC run comparison; ReFrame `--performance-compare` | compare a metric across runs; find a slide | QD-009 (baselines, peers), QD-030 (change points); `qd compare`, `qd trend` and `qd changes` over `ds:NAME` |
-| Prometheus textfile collector, OpenMetrics, Splunk | metrics and events out | QD-013 (`qd export --format hec`); `qd export --format openmetrics` over `ds:NAME` |
-| Datasette, VisiData | browse a store's tables | `qd web`, `qd view`; MC-007 and MC-008 (Meridian's table browser) |
+| ReFrame, Ramble and Pavilion2 thresholds; Benchpark's success criteria | pass/fail against limits | `qd check`, waivers, tolerance; `provost stats --threshold` |
+| MLflow and DVC run comparison; ReFrame `--performance-compare` | compare a metric across runs; find a slide | quarterdeck baselines and peers, and change points; `qd compare`, `qd trend` and `qd changes` over `ds:NAME` |
+| Prometheus textfile collector, OpenMetrics, Splunk | metrics and events out | `qd export --format hec`; `qd export --format openmetrics` over `ds:NAME` |
+| Datasette, VisiData | browse a store's tables | `qd web`, `qd view`; Meridian Commander's table browser |
 | q, Miller, nushell `where`, DuckDB `WHERE` | filter, sort and pick columns | `qd show ds:NAME --where ... --sort ... --cols ...` |
-| DataLad siblings, DVC remotes, Dolt | another machine's store | QD-002 (`REF@STORE`); `provost export`/`import` |
-| Sacred host info, XALT, ReFrame `--system` | where a run happened | PV-028 (`--env`) |
-| DataLad run records, MLflow params, Sacred config | what a run was for, and on what | PV-020 (run manifest, `check-manifest`, `annotate`) |
-| git-annex, DVC, lakeFS (large objects by reference) | inputs too big for git | PV-021 (oversize inputs kept by hash) |
-| git-annex `fsck`, DVC checksums | integrity | PV-026 (`verify`) |
-| Signed commits, SHA-256 objects | trust | PV-027 |
-| lakeFS retention and GC, git-annex `drop` | retention | PV-029 (`prune`, `archive`) |
-| Dolt and lakeFS format guarantees | a stable on-disk format | PV-022 (the store-format spec, `store check`) |
-| jc and sqlite-utils as libraries | rows into Python | PV-031 (`provost_data.load`, `load_df`) |
-| jc's size helpers; OpenMetrics unit suffixes; MLflow #25377 and Sacred #880 (units) | units | PV-032 (`--units base`) |
-| Vector and Fluent Bit redaction; NetConan in Slurp'it | secrets out of the store | PV-033 (scrub at capture; `export --redact`) |
-| ReFrame perflogs, JUnit XML, OSU, IOR | HPC benchmark outputs | PV-030 |
-| ReFrame and pytest hooks | running from a test framework | PV-023 (recipes, `provost-wrap`) |
-| The LLM log parsers' caching, repair and judging | the `--llm` loop | PV-008 (repair), PV-009 (judge), PV-019 (endpoints, offline), PV-007 (rating; blocked) |
-| Drain3, Loghub, LILAC accuracy on unseen logs | generalisation on unseen output | PV-006 (`docs/0004`; the owner's pick between its options is still open) |
-| An evidence package for a reviewer | a result handed over | QD-021 (`qd report`) |
-| A store-level lock against concurrent writers | concurrent writes | PV-024 |
+| DataLad siblings, DVC remotes, Dolt | another machine's store | `REF@STORE`; `provost export`/`import` |
+| Sacred host info, XALT, ReFrame `--system` | where a run happened | `--env` |
+| DataLad run records, MLflow params, Sacred config | what a run was for, and on what | the run manifest, `check-manifest`, `annotate` |
+| git-annex, DVC, lakeFS (large objects by reference) | inputs too big for git | oversize inputs kept by hash |
+| git-annex `fsck`, DVC checksums | integrity | `verify` |
+| Signed commits, SHA-256 objects | trust | signed commits |
+| lakeFS retention and GC, git-annex `drop` | retention | `prune`, `archive` |
+| Dolt and lakeFS format guarantees | a stable on-disk format | the store-format spec, `store check` |
+| jc and sqlite-utils as libraries | rows into Python | `provost_data.load`, `load_df` |
+| jc's size helpers; OpenMetrics unit suffixes; MLflow #25377 and Sacred #880 (units) | units | `--units base` |
+| Vector and Fluent Bit redaction; NetConan in Slurp'it | secrets out of the store | scrub at capture; `export --redact` |
+| ReFrame perflogs, JUnit XML, OSU, IOR | HPC benchmark outputs | HPC benchmark parsers (ReFrame perflogs, JUnit XML, OSU, IOR) |
+| ReFrame and pytest hooks | running from a test framework | recipes, `provost-wrap` |
+| The LLM log parsers' caching, repair and judging | the `--llm` loop | `--llm` repair, the `--llm` judge, local endpoints and offline mode; rating `--llm` templates (blocked) |
+| Drain3, Loghub, LILAC accuracy on unseen logs | generalisation on unseen output | the generalisation approach (`docs/0004`; the owner's pick between its options is still open) |
+| An evidence package for a reviewer | a result handed over | `qd report` |
+| A store-level lock against concurrent writers | concurrent writes | a store-level lock |
 
 ### Already in provost (dropped: no gap)
 
 | Seen in | What | Where provost has it |
 |---|---|---|
 | AdaParser, LibreLog, LogBatcher | check an LLM-written template against its own input before caching | the gate, and "kept only when it passes" (`provost help advanced`, LLM TEMPLATES) |
-| Drain3 #82, logparser #128 | freeze learned templates; match only | offline mode (PV-019), `llm-offline` |
+| Drain3 #82, logparser #128 | freeze learned templates; match only | offline mode, `llm-offline` |
 | Vector `reroute_dropped`, Grok `_grokparsefailure` | failed parses kept, with the reason | `unsorted` and `provost triage` |
 | LLM parser papers | calls and tokens per capture | `PROVOST_LLM_LOG` |
 | jc `-r` | the raw strings as well as the processed values | the raw input is kept (`provost source`); `--units base` adds columns and keeps the originals |
@@ -394,7 +394,7 @@ Each came up in the survey, from at least one tool above, and is already a provo
 
 The neighbours could not be installed here (above). Each comparison puts provost's real output, run on 90e44bf, next to the neighbour's output as its own documentation or test fixtures show it.
 
-### PV-037: `netstat -anp`
+### Recommendation 1: `netstat -anp`
 
 | provost, `provost run cat tests/corpus/inputs/netstat-anp.txt` | jc, from its own docs (<https://raw.githubusercontent.com/kellyjonbrazil/jc/master/docs/parsers/netstat.md>; its own example input, not this file) |
 |---|---|
@@ -402,13 +402,13 @@ The neighbours could not be installed here (above). Each comparison puts provost
 
 provost's generic engine gets this input right (the corpus golden). It is the full engine's choice that is wrong.
 
-### PV-038: Ctrl-C on a `ping`-like command
+### Recommendation 2: Ctrl-C on a `ping`-like command
 
 | provost | Sacred, from its docs (<https://sacred.readthedocs.io/en/stable/collected_information.html>) |
 |---|---|
 | `provost run --show ./fakeping.sh`, its process group sent SIGINT after three lines: exit 130; `provost log`: "no captures yet". The three lines and the summary the command printed on SIGINT are gone. SIGTERM: exit 143, the same | A run's record carries `status` (QUEUED, RUNNING, COMPLETED, FAILED, INTERRUPTED, TIMED_OUT), its captured output so far, and a heartbeat. An interrupted run is a record, not an absence |
 
-### PV-039: Cisco `show version`
+### Recommendation 3: Cisco `show version`
 
 | provost, `provost --name show-version cisco_ios_show_version.raw` | ntc-templates' expected parse of the same file (<https://raw.githubusercontent.com/networktocode/ntc-templates/master/tests/cisco_ios/show_version/cisco_ios_show_version.yml>) |
 |---|---|
@@ -419,20 +419,20 @@ The fixture's input: <https://raw.githubusercontent.com/networktocode/ntc-templa
 **To run the neighbours yourself** (they would not install here):
 
 ```bash
-python3 -m venv /tmp/pv036 && /tmp/pv036/bin/pip install jc textfsm ntc-templates ttp duckdb
+python3 -m venv /tmp/neighbours && /tmp/neighbours/bin/pip install jc textfsm ntc-templates ttp duckdb
 ```
 
 ```bash
-/tmp/pv036/bin/jc --netstat -p < tests/corpus/inputs/netstat-anp.txt
+/tmp/neighbours/bin/jc --netstat -p < tests/corpus/inputs/netstat-anp.txt
 ```
 
 ```bash
-/tmp/pv036/bin/python -c "from ntc_templates.parse import parse_output; import sys, json; print(json.dumps(parse_output(platform='cisco_ios', command='show version', data=open(sys.argv[1]).read()), indent=1))" cisco_ios_show_version.raw
+/tmp/neighbours/bin/python -c "from ntc_templates.parse import parse_output; import sys, json; print(json.dumps(parse_output(platform='cisco_ios', command='show version', data=open(sys.argv[1]).read()), indent=1))" cisco_ios_show_version.raw
 ```
 
 ## Spot check
 
-Twenty claims that the new tickets rest on were re-fetched on 2026-11-12, separately from the research passes. Each page was searched for the key phrase.
+Twenty claims that the recommendations rest on were re-fetched on 2026-11-12, separately from the research passes. Each page was searched for the key phrase.
 
 | # | Claim | Page | Status | Phrase found |
 |---|---|---|---|---|
@@ -459,7 +459,7 @@ Twenty claims that the new tickets rest on were re-fetched on 2026-11-12, separa
 
 ## Link check
 
-Every URL in this page was fetched once on 2026-11-12 by a short script: `curl -sS -o /dev/null -w '%{http_code}' -L --max-time 25`, for each URL `grep -oE 'https?://...'` finds in this file. The category files attached to PV-036 carry their own status columns, about 600 URLs in all.
+Every URL in this page was fetched once on 2026-11-12 by a short script: `curl -sS -o /dev/null -w '%{http_code}' -L --max-time 25`, for each URL `grep -oE 'https?://...'` finds in this file. The five category files, kept with the request and not in this repository, carry their own status columns, about 600 URLs in all.
 
 All 60 returned 200.
 

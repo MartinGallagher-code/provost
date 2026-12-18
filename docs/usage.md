@@ -200,7 +200,7 @@ for qd's and `provost stats`'s names):
 - `json` is an array of objects, one a row; `ndjson` is one object a line.
   The keys are the columns, in order. A blank cell is `null`, never `""` or
   0, as `provost_data` reads it. Every other value is a string, as stored
-  (`"82%"`, `"50G"`, `"3"`): typed numbers come with column types (PV-040),
+  (`"82%"`, `"50G"`, `"3"`): typed numbers come with column types,
   and a reader that takes strings will keep working then.
 - `md` is a Markdown table. A `|` in a cell is written `\|`, and a column whose
   every filled cell is a number, bare or with a unit (`12`, `3.5 ms`, `37%`),
@@ -345,7 +345,7 @@ hash and tag, and `verify` would pass. To make that detectable, record the
 head commit `verify` prints (`main at …`), with the capture count, somewhere
 the store's writers cannot change: a test report, a ticket. A later `verify`
 that prints a head which does not contain that commit means the history was
-rewritten. Signed commits are the stronger anchor (PV-027).
+rewritten. Signed commits are the stronger anchor.
 
 ## Checking a store against the format
 
@@ -381,7 +381,7 @@ that writes to or reads a store (quarterdeck) can run both in its own CI.
 ## Retention: prune and archive
 
 provost keeps everything until told otherwise, and has **no retention of its
-own**: nothing goes unless a policy you wrote says so (PV-029, 2.19.0).
+own**: nothing goes unless a policy you wrote says so (2.19.0).
 
 ```
 $ cat retention.policy
@@ -428,7 +428,7 @@ anything an archive that does not verify was meant to hold.
 ## Oversize inputs
 
 `PROVOST_MAX_INPUT` (10 MiB by default) is how much of an input is parsed. A
-larger input is not refused (since 2.15.0, PV-021): the whole of it, scrubbed
+larger input is not refused (since 2.15.0): the whole of it, scrubbed
 of secrets as a stored input is, is kept **outside the store's git history**,
 in the artifact directory, as a read-only file named by its sha256. Its first
 `PROVOST_MAX_INPUT` bytes, cut back to the last whole line, are parsed and
@@ -460,7 +460,7 @@ with "input too large", as every provost before 2.15.0 did.
 
 ## Secrets and redaction
 
-Two different needs (PV-033): secrets never belong in a store, and host
+Two different needs: secrets never belong in a store, and host
 names and addresses are data that a dataset is keyed on, until it has to
 leave.
 

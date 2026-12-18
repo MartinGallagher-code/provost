@@ -1,6 +1,6 @@
-# How long `provost batch` holds the store lock (PV-024, 2026-11-09)
+# How long `provost batch` holds the store lock (2026-11-09)
 
-An outside assessment (attached to QD-006) said `provost batch` holds the
+An outside assessment, made for quarterdeck, said `provost batch` holds the
 store lock "about 50 ms per input". It said a thousand hosts in one batch
 would keep a second writer waiting past the 30 s lock timeout, and called this
 "a ceiling for CLIN 3-scale runs". The 50 ms figure came from a comment in
@@ -84,4 +84,4 @@ are in one order. Nothing measured here calls for it.
 
 quarterdeck's comment at `quarterdeck/filing.py:228` ("about 50 ms per
 input") turns out to be right. It can cite this file. (A follow-up on
-quarterdeck, by PV-024.)
+quarterdeck.)

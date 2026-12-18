@@ -13,7 +13,7 @@ declarative hint rows, no per-tool parser code.
 - `expected/<tool>.tsv` — frozen golden tidy output, written **only** for tools
   that currently come out correctly tidy (so the golden gate tracks the covered
   set exactly).
-- `full-mode.tsv` — full mode's own winners (PV-037): every input whose
+- `full-mode.tsv` — full mode's own winners: every input whose
   full-mode winner differs from `--generic`'s, with that strategy, whether it
   meets the manifest (`yes`, `no`, or a deliberate shape of its own,
   `ROWS,COLS`) and the reason it may win there.
@@ -73,7 +73,7 @@ inputs.)
 ## Tested tools & current coverage
 
 **3732 tools tested; 3602 tidy under `--generic`, 3705 with the bespoke
-strategies too (27 format gaps ⏳; counts as of 2026-11-10, PV-030)** — after two +500
+strategies too (27 format gaps ⏳; counts as of 2026-11-10)** — after two +500
 expansions of unique never-before-seen tools (461/500 and 466/500 of which
 tidied with no new per-tool code — ~92% generalization each time), a gap-closing
 round that fixed 41 of the 67 ⏳ with format-level capabilities only, a +99
@@ -296,7 +296,7 @@ The corpus makes coverage measurable and regression-proof: `run.sh --golden`
 diffs each tool's tidy output against a frozen golden, and the full extract
 suite (`extract/tests/run_tests.sh`) is kept green through every parser change.
 
-## HPC benchmark set (PV-030, 2026-11-10)
+## HPC benchmark set (2026-11-10)
 
 The benchmark and fabric outputs, added in provost's
 order: a generic parser first, then a hint row, then a strategy. **Real**
@@ -339,7 +339,7 @@ whose `AVAIL_FE REASON` header pair is one space apart over cells that hold
 spaces, so `aligned-columns` merges the two columns; a golden would freeze
 that.
 
-## The secret scrub (PV-033)
+## The secret scrub
 
 Captures are scrubbed of secrets before they are stored
 (`lib/provost_redact.awk`); this gate does not see that, since it runs the

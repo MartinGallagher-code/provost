@@ -223,7 +223,7 @@ window) are run then, and every candidate below the claim is tried in the
 unpruned ranking's order (no full redo: that cost seconds per held input).
 `tests/test_consistency.sh` compares both runs.
 
-### The command's name (`--command NAME`, PV-037)
+### The command's name (`--command NAME`)
 
 provost passes the name of the command that printed the input when it ran it
 (`provost run`, `listen`), and a name it was given (`--name`, a batch file's

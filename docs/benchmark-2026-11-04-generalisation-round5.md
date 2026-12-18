@@ -1,6 +1,6 @@
 # Held-out generalisation benchmark, round 5: 107 inputs nobody had parsed
 
-**2026-11-04 (PV-005).** Round 4 is spent. `--llm`, the tiny LM and the
+**2026-11-04.** Round 4 is spent. `--llm`, the tiny LM and the
 auto-multi work were all measured on it and then worked against it. Every
 open measurement in HANDOFF (0a, 0e, 0h, 0k) was waiting on a fresh unseen
 set. This is that set, built and frozen before anything ran, and rated blind
@@ -28,7 +28,7 @@ Everything is in the repo:
   at d9c32f04 (its `summary.tsv` is still in the tree)
 - the runner: `bash tests/benchmark/run.sh --round5`
 
-> **Records moved (PV-042, 2.22.1).** The templates and API logs this report
+> **Records moved (2.22.1).** The templates and API logs this report
 > names are no longer in the tree. Its links point at commit
 > [`d9c32f04`](https://github.com/MartinGallagher-code/provost/tree/d9c32f046ca1d9457a3ecd7439c2dcf410f85c34/tests/benchmark/round5), the last that holds them, and
 > `tests/benchmark/README.md` ("LLM run records") restores them in one
@@ -224,7 +224,7 @@ Every output has been read and rated, with a reason per input in
 honest number needs a round 6, built and frozen the same way before the next
 change is measured.
 
-## Postscript, 2026-11-10: auto-multi's guards, retuned and measured once (PV-013)
+## Postscript, 2026-11-10: auto-multi's guards, retuned and measured once
 
 HANDOFF 0a left auto-multi at 2 rescues, 1 wrong table (048) and 6 missed
 rescues on round 4, with "loosen the guards, tighten the per-part check that
@@ -297,7 +297,7 @@ honest measure of auto-multi needs a round 6.
   rightly hold (022, 113 and round 3's 047), so loosening them would be a
   guess.
 
-## Addendum, 2026-11-10: the `--llm` judge on round 5's templates (PV-009)
+## Addendum, 2026-11-10: the `--llm` judge on round 5's templates
 
 The judge (CHANGELOG 2.9.0) reviews a template after `learn` and `repair`.
 To measure it and nothing else, the 100 templates `--llm` kept on round 5

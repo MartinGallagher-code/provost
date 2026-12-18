@@ -67,7 +67,7 @@ wrote is read, as it is, by every later release.
   next release. The promise above is what makes that enough, since any later
   release opens an older store; evidence filed at one stage of a programme is
   read by whatever provost is current at the next.
-- **A newer store is refused (since 2.25.0, PV-045).** A provost refuses a
+- **A newer store is refused (since 2.25.0).** A provost refuses a
   store whose format is newer than the one it writes, and one whose
   `.store_format` is not a number, in every command that uses the store,
   reads included, before anything is read or written: exit status 3, with
@@ -227,7 +227,7 @@ unsorted` add it as a last column, `held`, which the file itself does not have.
 
 ## Column types
 
-From provost 2.24.0 (PV-040), within format 4. `datasets/types/NAME.tsv`
+From provost 2.24.0, within format 4. `datasets/types/NAME.tsv`
 records the type of each column of `datasets/NAME.tsv`, decided at capture
 from the cells every capture filed into it. It is in a directory of its own
 so that nothing reading `datasets/*.tsv` takes it for a dataset. A dataset
@@ -470,7 +470,7 @@ carries no signatures and no `Operator:` trailers.
 
 ## Inputs kept beside the store
 
-Format 4 stores, from provost 2.15.0 (PV-021). An input larger than
+Format 4 stores, from provost 2.15.0. An input larger than
 `PROVOST_MAX_INPUT` is not refused (unless `PROVOST_OVERSIZE=refuse`): its
 first `PROVOST_MAX_INPUT` bytes, cut back to a whole line, are parsed and
 stored as usual, and the whole input is kept **outside the store's git
@@ -492,7 +492,7 @@ history**, in the **artifact directory**:
 
 ## The disposal log
 
-`disposals.tsv`, at the top of the store, from provost 2.19.0 (PV-029). It is
+`disposals.tsv`, at the top of the store, from provost 2.19.0. It is
 written only by `prune --yes` and `archive --purge --yes`, which append one
 line per capture they dispose of, **in the same commit as the disposal**.
 Nothing in provost removes or changes a line of it, and nothing prunes it. A
@@ -566,7 +566,7 @@ them out.
 
 ### The writer's lock
 
-Since provost 2.24.1 (PV-043) the lock is taken by an **exclusive create of
+Since provost 2.24.1 the lock is taken by an **exclusive create of
 `.lock/owner`**: bash's own noclobber open (`O_CREAT|O_EXCL`), not the exit
 status of the system `mkdir`. `.lock` is still a directory, made with
 `mkdir -p` whose status is ignored, so a provost of either kind sees the
@@ -641,7 +641,7 @@ column after `#` in every dataset whose header starts with `#`, filled from
 (then `_capture`). A dataset that already has it is left as it is.
 
 - Every dataset row carries its capture id in column 2.
-- **Known fault (PV-015):** a reconcile could match a data column named
+- **Known fault:** a reconcile could match a data column named
   `capture` to provost's capture column by name, so in such a dataset some
   rows hold a data value in column 2 and their capture id in another
   `*capture` column. In a format-3 store, take a row's capture from
@@ -651,7 +651,7 @@ column after `#` in every dataset whose header starts with `#`, filled from
 ### Format 4
 
 **Written by:** provost 2.4.0 and every later release (current).
-**Migration from 3:** puts PV-015's rows right from `provenance.tsv`: in a
+**Migration from 3:** puts format 3's faulty rows right from `provenance.tsv`: in a
 dataset where every row whose column 2 disagrees with provenance has its
 capture id in one and the same other `*capture` column, the two values change
 places in those rows (and the two columns' names, when column 2 has the
@@ -662,15 +662,15 @@ shorter). A dataset it cannot put right that way is left as it is.
   2.4.0, the scrub in 2.6.0, ...) and, in 2.15.0, inputs kept by hash beside
   the store with the six `truncated`/`raw_*` keys. None of these changes what
   a format-4 reader already relied on, so none bumped the number.
-- 2.19.0 (PV-029) added `disposals.tsv` ([The disposal
+- 2.19.0 added `disposals.tsv` ([The disposal
   log](#the-disposal-log)) and the `prune:` and `archive:` commit subjects,
   within format 4: an older reader can ignore the file, and nothing a reader
   relied on changed, so nothing is migrated.
-- 2.24.0 (PV-040) added `datasets/types/` ([Column types](#column-types)),
+- 2.24.0 added `datasets/types/` ([Column types](#column-types)),
   within format 4: an older reader ignores the directory (it holds no
   `datasets/*.tsv`), and nothing is migrated; a dataset gets its record with
   its next capture.
-- 2.18.0 (PV-027) added, all within format 4: the `Operator:` commit
+- 2.18.0 added, all within format 4: the `Operator:` commit
   trailer; signed commits and signed annotated `capture-*` tags when the
   writer sets `PROVOST_SIGN`; and SHA-256 stores. None needs a migration (an
   existing store is never signed after the fact, nor converted), and the
@@ -680,7 +680,7 @@ shorter). A dataset it cannot put right that way is left as it is.
 ### Fixed on write, not by a format
 
 One repair is made on write without a format number: a dataset filed before
-2.4.0 can hold a data column named `#` beside column 1 (PV-011). The next
+2.4.0 can hold a data column named `#` beside column 1. The next
 capture appended to it renames that column `#_2` (the first `#_K` free),
 in place, so new rows line up with old. A reader of an older store must
 expect a second `#` column in such a dataset.
@@ -691,7 +691,7 @@ expect a second `#` column in such a dataset.
 - Find the capture column by place (column 2 when the header starts with `#`
   and column 2 is named `capture` with any number of leading `_`), never by
   name. Below format 3 there is none: use `provenance.tsv`. In format 3,
-  prefer `provenance.tsv` too (PV-015).
+  prefer `provenance.tsv` too.
 - Tell context columns from data by `meta.tsv`'s `context_columns`, not by
   position or name.
 - Take a column's type from `datasets/types/NAME.tsv` when there is one
@@ -745,7 +745,7 @@ to the tables above with the release that first writes it.
 ## Archives
 
 Not a store, but written from one and read by other programs, so specified
-here: what `provost archive` writes (2.19.0 on, PV-029). An archive is a new
+here: what `provost archive` writes (2.19.0 on). An archive is a new
 directory:
 
 | File | Holds |

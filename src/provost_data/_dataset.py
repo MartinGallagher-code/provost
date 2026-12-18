@@ -5,7 +5,7 @@
 
 Both read through the provost command itself (``provost show NAME --tsv``), so
 provost stays the one reader of its store: nothing here opens the store's
-files, and a dataset reads the same from Python as from the shell (PV-031).
+files, and a dataset reads the same from Python as from the shell.
 """
 
 import contextlib
@@ -163,7 +163,7 @@ def load(name, store=None, capture=None):
 
 def _types(name, store):
     """{column: type}, the column types provost recorded for the dataset at
-    capture (``provost show NAME --types --tsv``, PV-040). Empty when none
+    capture (``provost show NAME --types --tsv``). Empty when none
     are recorded, and when the provost run predates them (it refuses
     ``--types``): the columns are then read as they were before."""
     proc = _run(["show", name, "--types", "--tsv"], store)

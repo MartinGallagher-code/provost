@@ -6,7 +6,7 @@ whole-capture measurement of `--llm` on a benchmark round. Round 4
 parsed) was built and frozen on 2026-10-20; `--llm` was written on
 2026-10-26 against one tool (mcstatus) and had never seen it.
 
-> **Records moved (PV-042, 2.22.1).** The templates, notes and API logs this
+> **Records moved (2.22.1).** The templates, notes and API logs this
 > report names are no longer in the tree. Its links point at commit
 > [`d9c32f04`](https://github.com/MartinGallagher-code/provost/tree/d9c32f046ca1d9457a3ecd7439c2dcf410f85c34/tests/benchmark), the last that holds them, and
 > `tests/benchmark/README.md` ("LLM run records") restores them in one

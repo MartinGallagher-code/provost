@@ -6,7 +6,7 @@ working records of the review process, not documentation pages. `mkdocs.yml` kee
 directory out of the built site, and `tests/corpus/prescreen.py --validate`
 reads the `review-marks-*.tsv` sheets here.
 
-**Moved out of the tree (PV-042, 2.22.1):** the two prescreen worksheets
+**Moved out of the tree (2.22.1):** the two prescreen worksheets
 `tests/corpus/prescreen.py` wrote in August,
 [`review-prescreen-round8.tsv`](https://github.com/MartinGallagher-code/provost/blob/d9c32f046ca1d9457a3ecd7439c2dcf410f85c34/docs/archive/review-prescreen-round8.tsv)
 (310,308 bytes) and
