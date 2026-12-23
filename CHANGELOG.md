@@ -1,5 +1,28 @@
 # provost — Changelog
 
+## 2.29.2 — 2026-12-23 — a bad PROVOST_BATCH_REUSE refused; search's exit statuses and four meta.tsv keys documented (PV-070)
+
+`VERSION` 2.29.1 → 2.29.2, and the `man/provost.1` header.
+
+- **`PROVOST_BATCH_REUSE` is checked** as `PROVOST_MULTI` and the other 0/1
+  switches are (`provost`, `_validate_settings`): any other value is refused
+  by name, exit 2, before anything is read or run. It was taken as `0`
+  without a word, so `PROVOST_BATCH_REUSE=yes` turned reuse off. Unset or
+  empty is still `1`.
+- **`provost search`'s exit statuses are documented**, in `search --help`,
+  the man page and `docs/usage.md`, and none changed: 0 when nothing
+  matches; 1 when there is nothing to search (no store, a dataset or capture
+  that is not there, or, with `--files`, no run files kept); 2 when `git
+  grep` cannot use the pattern. `--files` keeps its 1 because "no files were
+  kept" is not "the files hold no match", and `provost files` exits 1 for it
+  too.
+- `search --files` says so when nothing matches (`no run file of c0002
+  matches 'x'.`), as the other searches do; it printed its heading over
+  nothing.
+- `docs/store-format.md` lists the `meta.tsv` keys `command_name`,
+  `command_changed`, `command_fit` and `pseudonymised`.
+- `tests/smoke.sh` checks the first three.
+
 ## 2.29.1 — 2026-12-17 — no ticket id in the docs, the man page or the API's docstrings (PV-069)
 
 `VERSION` 2.29.0 → 2.29.1, and the `man/provost.1` header. Docs only:
