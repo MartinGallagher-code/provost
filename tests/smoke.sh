@@ -10,7 +10,7 @@ set -euo pipefail
 # install dir, never from a store, so a developer's ~/.provost can't shadow the
 # bundled trees — that is asserted below too.)
 unset PROVOST_HOME PROVOST_MIN_CONFIDENCE PROVOST_RECONCILE_OVERLAP PROVOST_QUIET PROVOST_MAX_INPUT \
-      PROVOST_LOCK_TIMEOUT PROVOST_LOCK_MAX_AGE PROVOST_MULTI PROVOST_CONTEXT_COLUMNS PROVOST_PLUGIN_DIR \
+      PROVOST_LOCK_TIMEOUT PROVOST_LOCK_MAX_AGE PROVOST_MULTI PROVOST_BATCH_REUSE PROVOST_CONTEXT_COLUMNS PROVOST_PLUGIN_DIR \
       PROVOST_AUTO_MULTI PROVOST_MIN_COVERAGE PROVOST_MIN_CONSISTENCY PROVOST_MODEL \
       PROVOST_LLM PROVOST_LLM_MODEL PROVOST_LLM_API_KEY PROVOST_LLM_BASE_URL ANTHROPIC_API_KEY \
       PROVOST_LLM_API PROVOST_LLM_OFFLINE PROVOST_LLM_ALLOW_HOSTS \
@@ -2210,6 +2210,15 @@ check "search --output finds a line of captured output" "c0004 1 a=1" "$(PROVOST
 check "-e takes a pattern that starts with a dash" "no dataset rows match '-x'" "$(PROVOST_WORKSPACE="$BWS" "$PROVOST" search -e -x 2>&1)"
 check "search --files searches the latest run's files" "m.py:1:v = 2" "$(fr search --files 'v =')"
 check "--files --at searches that run's" "m.py:1:v = 1" "$(fr search --files 'v =' --at 1)"
+# search's exit statuses (PV-070): 0 when nothing matches, and it says so; 1
+# when there is nothing to search, --files where no run kept any included
+check "search with no match exits 0" "<0>" "<$(PROVOST_WORKSPACE="$BWS" rc_of "$PROVOST" search nosuchtext)>"
+check "search --files with no match exits 0" "<0>" "<$(cd "$FP" && PROVOST_HOME="$FH" PROVOST_WORKSPACE="" rc_of "$PROVOST" search --files nosuchtext)>"
+check "...and says so" "no run file of c0002 matches 'nosuchtext'" "$(fr search --files nosuchtext)"
+check "search --files where no run kept files exits 1" "<1>" "<$(PROVOST_WORKSPACE="$BWS" rc_of "$PROVOST" search --files a)>"
+check "...and says why" "no run files yet" "$(PROVOST_WORKSPACE="$BWS" "$PROVOST" search --files a 2>&1 || true)"
+check "search --files --at a capture that kept none exits 1" "<1>" "<$(PROVOST_WORKSPACE="$BWS" rc_of "$PROVOST" search --files a --at 1)>"
+check "search of a dataset that is not there exits 1" "<1>" "<$(PROVOST_WORKSPACE="$BWS" rc_of "$PROVOST" search a nosuchset)>"
 
 # show --tsv: the rows as stored, for a program to read (provost_data.load
 # reads this way, PV-031). A store of its own: the checks above count captures.
@@ -2550,6 +2559,9 @@ check "the inputs after the first record the reused detection" "detection	reused
 check_not "the first input of a name is detected itself" "detection	" "$(cat "$RU1/captures/c0001/meta.tsv")"
 check_not "an input the hint does not fit is detected from scratch" "detection	" "$(cat "$RU1/captures/c0005/meta.tsv")"
 check_not "PROVOST_BATCH_REUSE=0 detects every input" "detection	" "$(cat "$RU0"/captures/*/meta.tsv)"
+check "PROVOST_BATCH_REUSE must be 0 or 1 (exit 2, PV-070)" "<2>" "<$(PROVOST_BATCH_REUSE=maybe PROVOST_WORKSPACE="$RU1" rc_of "$PROVOST" ls)>"
+check "...and is refused by name" "PROVOST_BATCH_REUSE must be 0 or 1 (got 'maybe')" "$(PROVOST_BATCH_REUSE=maybe PROVOST_WORKSPACE="$RU1" "$PROVOST" ls 2>&1 || true)"
+check "an empty PROVOST_BATCH_REUSE is the default" "<0>" "<$(PROVOST_BATCH_REUSE="" PROVOST_WORKSPACE="$RU1" rc_of "$PROVOST" ls)>"
 # Several names in one batch (a fleet's answers to several commands): each
 # name's first input is parsed side by side, and gives its own name's hint
 for h in m1 m2 m3; do printf 'host,load\n%s,0.%s\n' "$h" "${h#m}" > "$BTD/$h.csv"; done

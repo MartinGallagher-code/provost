@@ -1,4 +1,4 @@
-.TH PROVOST 1 "2026-12-17" "provost 2.29.1" "User Commands"
+.TH PROVOST 1 "2026-12-23" "provost 2.29.2" "User Commands"
 .SH NAME
 provost \- turn command output into data
 .SH SYNOPSIS
@@ -342,6 +342,10 @@ string, \fB-w\fR whole words, \fB-e\fR \fIpattern\fR one starting with a
 dash. \fB--at\fR searches the store as it stood after capture \fIid\fR;
 \fB--output\fR the captured outputs (capture, line, text); \fB--files\fR a
 controlled directory's files as the latest run (or \fB--at\fR's) kept them.
+Exits 0 when nothing matches, and says so; 1 when there is nothing to search:
+no store, a \fINAME\fR or capture that is not there, or, with
+\fB--files\fR, no run files kept (as \fBfiles\fR does); 2 when \fBgit
+grep\fR cannot use \fIpattern\fR.
 Alias: \fBfind\fR.
 .TP
 .B diff \fR[\fINAME\fR] [\fIa\fR [\fIb\fR]] [\fB--\fR \fIpath\fR...]

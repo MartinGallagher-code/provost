@@ -124,6 +124,7 @@ PROVOST_LOCK_MAX_AGE="${PROVOST_LOCK_MAX_AGE:-3600}" # seconds after which any l
 PROVOST_INTERRUPT_GRACE="${PROVOST_INTERRUPT_GRACE:-2}" # seconds an interrupted command has to finish before what it printed is filed (PV-038)
 PROVOST_RECONCILE_OVERLAP="${PROVOST_RECONCILE_OVERLAP:-60}"  # % column overlap to union vs split a variant
 PROVOST_MULTI="${PROVOST_MULTI:-0}"                  # 1 = file every dataset an input holds (--multi)
+PROVOST_BATCH_REUSE="${PROVOST_BATCH_REUSE:-1}"      # 0 = detect every input from scratch, reusing no earlier capture's strategy
 PROVOST_CONTEXT_COLUMNS="${PROVOST_CONTEXT_COLUMNS:-0}" # 1 = '#% key=value' context becomes row columns (--context-columns)
 PROVOST_UNITS="${PROVOST_UNITS:-off}"                # base = add a NAME[UNIT] column in base units beside each column with a readable unit (--units)
 PROVOST_MANIFEST_PROFILE="${PROVOST_MANIFEST_PROFILE:-}" # run-manifest profile: NAME or path ('' = the store's manifest-profile.tsv, else default)
@@ -218,6 +219,7 @@ _validate_settings () {
     PROVOST_FILES_MAX_SIZE=$((10#$PROVOST_FILES_MAX_SIZE))
     [[ "$PROVOST_QUIET" == 0 || "$PROVOST_QUIET" == 1 ]] || usage_die "PROVOST_QUIET must be 0 or 1 (got '$PROVOST_QUIET')."
     [[ "$PROVOST_MULTI" == 0 || "$PROVOST_MULTI" == 1 ]] || usage_die "PROVOST_MULTI must be 0 or 1 (got '$PROVOST_MULTI')."
+    [[ "$PROVOST_BATCH_REUSE" == 0 || "$PROVOST_BATCH_REUSE" == 1 ]] || usage_die "PROVOST_BATCH_REUSE must be 0 or 1 (got '$PROVOST_BATCH_REUSE')."
     [[ "$PROVOST_CONTEXT_COLUMNS" == 0 || "$PROVOST_CONTEXT_COLUMNS" == 1 ]] || usage_die "PROVOST_CONTEXT_COLUMNS must be 0 or 1 (got '$PROVOST_CONTEXT_COLUMNS')."
     [[ "$PROVOST_UNITS" == off || "$PROVOST_UNITS" == base ]] || usage_die "PROVOST_UNITS must be off or base (got '$PROVOST_UNITS')."
     [[ "$PROVOST_MANIFEST_STRICT" == 0 || "$PROVOST_MANIFEST_STRICT" == 1 ]] || usage_die "PROVOST_MANIFEST_STRICT must be 0 or 1 (got '$PROVOST_MANIFEST_STRICT')."
@@ -2989,7 +2991,7 @@ _ingest_parse () {
         elif [[ -n "${_BATCH_HINT:-}" && -s "$_BATCH_HINT" ]]; then
             { IFS= read -r h_strat; IFS= read -r h_cov; IFS= read -r h_head; } < "$_BATCH_HINT" || true
             h_from="the batch's first input of this name"
-        elif [[ "${PROVOST_BATCH_REUSE:-1}" == 1 && "$PROVOST_MULTI" != 1 \
+        elif [[ "$PROVOST_BATCH_REUSE" == 1 && "$PROVOST_MULTI" != 1 \
                 && "$PROVOST_MODEL" != 1 && "$PROVOST_LLM" != 1 ]]; then
             _store_hint "$name" || true
         fi
@@ -4513,8 +4515,10 @@ options:
                           datasets' rows came from
   --files                 search a controlled directory's files as the latest
                           run kept them (or capture ID's, with --at)
-  Exits 0 when nothing matches (and says so), 2 when git grep cannot use
-  PATTERN (its message is shown).
+  Exits 0 when nothing matches (and says so), 1 when there is nothing to
+  search (no store; a NAME or capture that is not there; with --files, no run
+  files kept, as 'provost files' does), 2 when git grep cannot use PATTERN
+  (its message is shown).
 EOF
             ;;
         diff) cat <<'EOF'
@@ -5240,7 +5244,7 @@ cmd_batch () {
     # which read an input their own ways.
     local -A first_of=() group_n=() hint_of=() pre_rc=()
     local g
-    if [[ "${PROVOST_BATCH_REUSE:-1}" == 1 && "$PROVOST_MULTI" != 1 \
+    if [[ "$PROVOST_BATCH_REUSE" == 1 && "$PROVOST_MULTI" != 1 \
           && "$PROVOST_MODEL" != 1 && "$PROVOST_LLM" != 1 ]]; then
         for (( k = 0; k < ${#todo[@]}; k++ )); do
             g="=${names[${todo[k]}]}"
@@ -5630,6 +5634,7 @@ cmd_search () {
         _git rev-parse -q --verify "refs/tags/files-$at" >/dev/null 2>&1 || die "capture $at kept no files (see 'provost files')."
         _mktempd search
         _search_grep "$_MKTEMPD/hits" "files-$at" -- || return
+        [[ -s "$_MKTEMPD/hits" ]] || { info "no run file of $at matches '$pat'."; return 0; }
         info "files of $at matching '$pat' (path:line:text):"
         sed "s/^files-$at://" "$_MKTEMPD/hits"
         return 0

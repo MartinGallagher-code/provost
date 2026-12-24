@@ -387,12 +387,16 @@ Present when they apply:
 | `renamed_columns` | `DATASET:old=new,...`: data columns the melt renamed (`#` to `#_2`). |
 | `detection` | How the parser was chosen when it was not detected afresh: `reused (STRATEGY, from the batch's first input of this name)` in a batch, or `reused (STRATEGY, from cNNNN, the latest capture of NAME)` (2.28.0 on). |
 | `header` | The parse's header line as the parser read it, before context columns and the melt (tabs written as `\t`), when the capture filed one clean table under its name; at most 8,192 characters. The next capture of that name is read with this capture's `strategy` first, and kept only if it gives the same header (2.28.0 on). |
+| `command_name` | The command's name the parsers were ranked with (2.21.0 on): the name alone for a command `run` ran; followed by `(a name given, not a command run: ...)` for a `--name` or a batch file's name, which only prefers a parser written for it; by `(relays another command's output: not used)` for `cat`, `ssh`, a shell and the like. |
+| `command_changed` | Whether that name changed which parser ranked first (2.21.0 on): `no`, or `yes: X ranked first; without the name, Y would have`. Absent when the name was not used or nothing was ranked. |
+| `command_fit` | When the parser that won is one written for another command than the one `run` ran (2.21.0 on): `STRATEGY is a parser written for another command than NAME; ` and why it stood (it won by the margin; since 2.29.0 also that no parser is written for NAME, or that the detection was reused). Absent otherwise. |
 | `redacted` | What the secret scrub replaced: `kind=n,...`, `none`, or `off`. |
 | `input_sha256`, `input_bytes` | The input as received, before any change: its sha256 (64 lower-case hex digits) and size. |
 | `output_sha256` | The sha256 of `output.txt` as stored. `provost verify` re-checks it. |
 | `input` | In a `batch`: the file this capture was read from. |
 | `interrupted` | `SIGINT`, `SIGTERM` or `SIGHUP` (2.23.0 on): a signal cut the capture short, and `output.txt` holds what came before it (and what the command printed in the grace after it). `rc` is the command's status (143 or 137 when provost had to stop it; empty for piped input, as always). Absent on a capture that ran to its end. |
 | `batch` | In a `batch`: `FIRST..LAST`, the batch's capture ids. |
+| `pseudonymised` | `key ID`: only in a store made by `provost export --redact` (2.13.0 on), whose host names and addresses are pseudonyms made with the key of that id. Such a capture has no `input_sha256` or `input_bytes`, and its `output_sha256` is the exported output's. |
 
 An input over the size cap (format 4, from 2.15.0; [Inputs kept beside the
 store](#inputs-kept-beside-the-store)) adds all six of these:

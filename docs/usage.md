@@ -162,6 +162,11 @@ $ provost prune --policy FILE [--yes]    # dispose of what a retention policy no
 $ provost archive --to DIR --before DATE # a verifiable archive of older captures (--purge --yes: then dispose of them)
 ```
 
+`provost search` exits 0 when nothing matches, and says so. It exits 1 when
+there is nothing to search: no store, a dataset or capture that is not there,
+or, with `--files`, no run files kept (`provost files` does the same). It
+exits 2 when `git grep` cannot use the pattern.
+
 Every row carries `#` (its number in the store, `provost source N`),
 `capture` (the capture it came from, `provost source c0007`) and, for
 records, `n` (its place within that capture). An ID is `c0007`, `7` or
