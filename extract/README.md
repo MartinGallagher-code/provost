@@ -349,7 +349,11 @@ it when the kept part is wide. So the engine measures a second signal:
   sectioned by two or more `== NAME ==` banners (`apptainer inspect`'s
   `== labels ==` / `== runscript ==`) is ranked at 83. The preprocessing drops
   a lone such banner as decoration but keeps two or more, and each one is a
-  title here: its name is the `section` of every row below it.
+  title here: its name is the `section` of every row below it. A section that
+  is a table (a header line and at least two rows, divided alike by tabs or
+  blanks, with a column of numbers or columns that line up) gives one row a
+  line with the header's names as columns, beside `section`; sections of
+  different shapes share the dataset and leave each other's columns empty.
 
 ### Sections glued into cells
 

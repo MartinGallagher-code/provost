@@ -4,7 +4,7 @@
 
 ## Name: kv-report
 ## Description: Multi-section key/value reports — `key: value` lines, bare `Label:` lists, titled sections, wrapped values — as one lossless key/value table (the engine's coverage RESCUE parser)
-## Version: 1.2
+## Version: 1.3
 ## Priority: 98
 ## Confidence-Max: 83
 ## Sample: samples/kv-report/basic.txt
@@ -93,6 +93,18 @@
 #   labels     org.label-schema.build-date 2026-07-01T10:00:00Z
 #   runscript                              python3 /opt/train.py
 #
+# A section that is a TABLE keeps its columns: a run of lines under a header
+# line, split at the blanks (or tabs) that divide every line alike, comes out
+# a row for each line, with the header's names as columns beside `section`:
+#
+#   section   NODE    SLOTS  BIOS   STATUS
+#   MEMORY    tern01  24            OK
+#   FIRMWARE  tern01         1.9.2  OK
+#
+# Sections of different shapes share the one table, each leaving the others'
+# columns empty. What makes a run a table is in table_at() below; it is
+# strict, since a section may as well be a script or prose, and only a
+# document with banners is looked at.
 # (One `== NAME ==` as the first line also qualifies: that is how a --multi
 # block of such a document starts.) Dropping the banners lost every section's
 # name, and no other parser reads the banner as a title: they would take it
@@ -192,6 +204,117 @@ function flushcont(   j, wrap) {
     else { for (j = 1; j <= cn; j++) rval[cr] = rval[cr] " " cl[j] }
     cn = 0
 }
+# TABLE SECTIONS. A cell that opens with a digit: a count, size, version, date
+function numlike(s) { return s ~ /^[-+]?[0-9]/ }
+# could s head a column? (a word or a few, not a number, path or option)
+function headlike(s) { return (length(s) <= 40 && s ~ /^[A-Za-z%#_(]/ && s !~ /[=;"$\\{}<>|&]/ && s !~ /[,.:!?]$/) }
+# are cells tw[l, 1..m], l in the lines tl[1..k] (tl[1] the header), a table?
+# names distinct, no name again as a value under it (`export A` / `export B`),
+# and either a column of numbers under a name or, if `aligned`, columns that
+# line up
+function tablecells(k, m, aligned,   c, l, h, num, hs) {
+    split("", hs)
+    if (m < 2 || k < 3) return 0
+    for (c = 1; c <= m; c++) {
+        h = tw[tl[1], c]
+        if (!headlike(h) || (h in hs)) return 0
+        hs[h] = 1
+        num = 1
+        for (l = 2; l <= k; l++) {
+            if (tw[tl[l], c] == h) return 0
+            if (tw[tl[l], c] != "" && !numlike(tw[tl[l], c])) num = 0
+        }
+        if (num) aligned = 1
+    }
+    return aligned
+}
+# the words of line l into tw[l, ], their places into ts[l, ] / te[l, ]
+function words(l, s,   m, p) {
+    m = 0; p = 0
+    while (match(s, /[^ \t]+/)) {
+        m++; tw[l, m] = substr(s, RSTART, RLENGTH)
+        ts[l, m] = p + RSTART; te[l, m] = p + RSTART + RLENGTH - 1
+        p += RSTART + RLENGTH - 1; s = substr(s, RSTART + RLENGTH)
+    }
+    return m
+}
+# lines a..b (TEXT and rules) hold a table headed by line a: mark its header
+# X and its rows W, and keep the cells; returns 1 if so
+function table_at(a, b,   i, k, m, c, l, all, ok, w, g, x, y, nc, cs, ce, ge, hd, last) {
+    all = 0
+    for (i = a; i <= b; i++) if (kind[i] == "O") { all++; tl[all] = i; if (bul[i]) return 0 }
+    if (all < 3) return 0
+    # 1. tabs, as many in every line
+    m = split(raw[a], w, /\t/); ok = (m > 1)
+    for (l = 1; l <= all && ok; l++) {
+        if (split(raw[tl[l]], w, /\t/) != m) ok = 0
+        for (c = 1; c <= m && ok; c++) tw[tl[l], c] = trim(w[c])
+    }
+    if (ok && tablecells(all, m, 1)) return tablemark(all, m)
+    # 2. words, as many in every line
+    m = words(a, raw[a]); ok = (m > 1)
+    for (l = 2; l <= all && ok; l++) if (words(tl[l], raw[tl[l]]) != m) ok = 0
+    if (ok) {
+        g = 1
+        for (c = 1; c <= m && g; c++) {
+            x = y = 1
+            for (l = 2; l <= all; l++) {
+                if (ts[tl[l], c] != ts[a, c]) x = 0
+                if (te[tl[l], c] != te[a, c]) y = 0
+            }
+            if (!x && !y) g = 0
+        }
+        if (tablecells(all, m, g)) return tablemark(all, m)
+    }
+    # 3. gutters: places blank in every line (a cell may hold blanks, or be
+    # empty)
+    last = 0; split("", ge)
+    for (l = 1; l <= all; l++) {
+        if (raw[tl[l]] ~ /\t/) return 0
+        k = words(tl[l], raw[tl[l]])
+        for (c = 1; c <= k; c++) {
+            for (x = ts[tl[l], c]; x <= te[tl[l], c]; x++) ge[x] = 1
+            if (te[tl[l], c] > last) last = te[tl[l], c]
+        }
+    }
+    nc = 0
+    for (x = 1; x <= last; x++) {
+        if (!(x in ge)) continue
+        if (x == 1 || !((x - 1) in ge)) { nc++; cs[nc] = x }
+        ce[nc] = x
+    }
+    # a column with no name is part of the cell on the side it is nearer to
+    # (`NVIDIA A100` under `GPU`, `10 GB` under a right-aligned `SIZE`)
+    for (c = 1; c <= nc; c++) {
+        hd = trim(substr(raw[a], cs[c], ce[c] - cs[c] + 1))
+        if (hd != "") continue
+        if (nc < 2) return 0
+        x = (c > 1 ? cs[c] - ce[c - 1] : 9999); y = (c < nc ? cs[c + 1] - ce[c] : 9999)
+        k = (x <= y ? c - 1 : c)          # join k and k + 1
+        ce[k] = ce[k + 1]
+        for (l = k + 1; l < nc; l++) { cs[l] = cs[l + 1]; ce[l] = ce[l + 1] }
+        nc--; c = 0
+    }
+    if (nc < 2) return 0
+    g = 1
+    for (c = 2; c <= nc; c++) if (cs[c] - ce[c - 1] < 3) g = 0
+    for (l = 1; l <= all; l++) {
+        for (c = 1; c <= nc; c++) tw[tl[l], c] = trim(substr(raw[tl[l]], cs[c], ce[c] - cs[c] + 1))
+        if (tw[tl[l], 1] == "") return 0
+    }
+    return (tablecells(all, nc, g) ? tablemark(all, nc) : 0)
+}
+function tablemark(k, m,   l, c, h) {
+    ntab++; tcols[ntab] = m
+    for (c = 1; c <= m; c++) {
+        h = tw[tl[1], c]; gsub(/[ \t]+/, "_", h)
+        if (h ~ /^(section|key|value|block)$/) h = h "_2"
+        tname[ntab, c] = h
+    }
+    kind[tl[1]] = "X"
+    for (l = 2; l <= k; l++) { kind[tl[l]] = "W"; tabof[tl[l]] = ntab }
+    return 1
+}
 # next line index after i that carries data (skips C/R), or 0 at a blank /
 # end — or, with overblank, past blank lines too
 function nextdata(i, overblank,   j) {
@@ -229,22 +352,34 @@ END {
         }
         i = j - 1
     }
+    # `== NAME ==` section banners: how many, and is the first non-blank line
+    # one (see BANNER SECTIONS in the header)
+    nbn = 0; fbn = 0; seenl = 0
+    for (i = 1; i <= n; i++) {
+        if (raw[i] ~ /^[ \t]*==[ \t]+[A-Za-z0-9][^=]*[ \t]+==[ \t]*$/) { nbn++; if (!seenl) fbn = 1 }
+        if (raw[i] ~ /[^ \t\r]/) seenl = 1
+    }
     if (ENVIRON["_KVR_MODE"] == "detect") {
-        nbn = 0; fbn = 0; seenl = 0
         for (i = 1; i <= n; i++) {
             if (kind[i] == "K") nk++
             else if (kind[i] == "H") nh++
             else if (kind[i] == "O") no++
-            # `== NAME ==` section banners: how many, and is the first
-            # non-blank line one (see BANNER SECTIONS in the header)
-            if (raw[i] ~ /^[ \t]*==[ \t]+[A-Za-z0-9][^=]*[ \t]+==[ \t]*$/) { nbn++; if (!seenl) fbn = 1 }
-            if (raw[i] ~ /[^ \t\r]/) seenl = 1
         }
         tot = nk + nh + no
         # a kv report: several key lines, and they are a real share of it
         ok = (nk >= 2 && nk + nh >= 3 && (nk + nh) * 100 >= tot * 30)
         print (ok ? (ngrid ? "grid" : "yes") : "no") " " ((nbn >= 2 || fbn) ? "banners" : "-")
         exit
+    }
+    # its sections that are tables: each run of TEXT lines, headed by its first
+    # line or, under a line of its own that says what it is, its second
+    ntab = 0
+    if (nbn >= 2 || fbn) for (i = 1; i <= n; i++) {
+        if (kind[i] != "O") continue
+        for (j = i; j < n && (kind[j + 1] == "O" || kind[j + 1] == "R"); j++) ;
+        if (!(i > 1 && kind[i - 1] == "K" && ind[i] > ind[i - 1]) && !table_at(i, j) && kind[i + 1] == "O")
+            table_at(i + 1, j)
+        i = j
     }
     # RIGHT-ALIGNED keys (`     Raid Level : raid5` over `   Raid Devices : 4`):
     # when most key lines share one colon column at different indents, a
@@ -264,7 +399,15 @@ END {
             if (seen) prevb = 1
             continue
         }
-        if (kd == "C" || kd == "R") continue
+        if (kd == "C" || kd == "R" || kd == "X") continue
+        if (kd == "W") {
+            flushcont(); cr = 0; flat = 0
+            while (nsec > 0 && sind[nsec] >= ind[i]) nsec--
+            if (prevb) { blk++; prevb = 0 }
+            emit(path(nsec), "", ""); rline[nr] = i
+            seen = 1
+            continue
+        }
         if (kd == "G") {
             flushcont(); cr = 0; flat = 0
             m = split(trim(raw[i]), gw, /[ \t]+/)
@@ -338,7 +481,7 @@ END {
     # ONE RECORD (every row keyed, no key name repeated): one wide
     # row, a column per key named `section.key` — the shape the single-record
     # kv parsers give. Otherwise the long key/value table.
-    wide = (nr > 0)
+    wide = (nr > 0 && !ntab)
     for (r = 1; r <= nr && wide; r++) {
         if (rkey[r] == "" || (rkey[r] in wseen)) wide = 0
         wseen[rkey[r]] = 1
@@ -353,8 +496,13 @@ END {
     }
     for (r = 1; r <= nr; r++) {
         if (anysec) print "entry" r ".section " rsec[r]
-        print "entry" r ".key " rkey[r]
-        print "entry" r ".value " rval[r]
+        if (r in rline) {
+            i = rline[r]
+            for (c = 1; c <= tcols[tabof[i]]; c++) print "entry" r "." tname[tabof[i], c] " " tw[i, c]
+        } else {
+            print "entry" r ".key " rkey[r]
+            print "entry" r ".value " rval[r]
+        }
         if (rep) print "entry" r ".block " rblk[r]
     }
     if (nr) print "total_entries " nr

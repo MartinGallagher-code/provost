@@ -1,0 +1,11 @@
+== MEMORY ==
+NODE    SLOTS  POPULATED  SIZE_GIB  STATUS
+tern01     24         24       384  OK
+tern02     24         24       384  OK
+tern03     24         22       352  WARN
+
+== FIRMWARE ==
+NODE    BIOS   BMC   NIC_FW      STATUS
+tern01  1.9.2  1.44  22.39.1002  OK
+tern02  1.9.2  1.44  22.39.1002  OK
+tern03  1.9.1  1.40  22.39.1002  WARN

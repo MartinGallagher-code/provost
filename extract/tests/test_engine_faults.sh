@@ -89,6 +89,37 @@ test_banner_sections_named () {
     assert_eq "$(_tidy "$f")" "$(_FR_BIG_BYTES=0 _tidy "$f")" "awk path: the same tidy output"
 }
 
+# A banner section that is a table keeps its columns (PV-071): every row was
+# one cell, `value`, at a coverage of 100%.
+test_banner_table_sections () {
+    local f="$SAMPLES_DIR/kv-report/banner-tables.txt" out
+    assert_eq "kv-report 83 100" "$(_meta "$f")" "titled tables: kv-report, every line covered"
+    out="$(_tidy "$f")"
+    assert_eq "n	section	NODE	SLOTS	POPULATED	SIZE_GIB	STATUS	BIOS	BMC	NIC_FW" "$(head -1 <<< "$out")" "the tables' columns, beside the section"
+    assert_contains "$out" "3	MEMORY	tern03	24	22	352	WARN" "a memory row, cell by cell"
+    assert_contains "$out" "6	FIRMWARE	tern03				WARN	1.9.1	1.40	22.39.1002" "a firmware row leaves the other table's columns empty"
+    assert_eq "$out" "$(_FR_BIG_BYTES=0 _tidy "$f")" "awk path: the same tidy output"
+    # words one blank apart, and tabs
+    tr -s ' ' < "$f" > "$T/squeezed.txt"
+    assert_eq "$out" "$(_tidy "$T/squeezed.txt")" "columns one blank apart: the same"
+    sed '/==/!s/  */\t/g' "$f" > "$T/tabs.txt"
+    assert_eq "$out" "$(_tidy "$T/tabs.txt")" "columns divided by tabs: the same"
+    # each table alone, in --multi
+    assert_contains "$(run_extract --multi -f tsv --max-strategies 1 "$f" 2>/dev/null)" "entry1.SIZE_GIB" "--multi: the columns too"
+}
+
+test_banner_mixed_sections () {
+    local f="$SAMPLES_DIR/kv-report/banner-mixed.txt" out
+    out="$(_tidy "$f")"
+    assert_eq "n	section	key	value	ID	GPU	MEM	STATE" "$(head -1 <<< "$out")" "key/value and table sections together"
+    assert_contains "$out" "1	HOST	Name	tern01" "a key/value section reads as before"
+    assert_contains "$out" "4	GPUS			1	NVIDIA H100		no reading" "a cell with a blank in it, and an empty one"
+    assert_contains "$out" "6	STARTUP		modprobe nvidia now" "a script is not a table"
+    # nor are lines that only repeat their first word, or a list of words
+    printf '== a ==\nexport A 1\nexport B 2\nexport C 3\n== b ==\nred green\nblue pink\nblack white\n' > "$T/not.txt"
+    assert_eq "n	section	key	value" "$(_tidy "$T/not.txt" | head -1)" "no header, no table"
+}
+
 test_lone_banner_still_dropped () {
     local f="$CORPUS/kube-bench-summary.txt" out
     out="$(_tidy "$f")"
@@ -159,6 +190,8 @@ test_explain_exit_status () {
 run_test "faults: equals trims aligned keys" test_equals_aligned_keys
 run_test "faults: equals key edges" test_equals_key_edges
 run_test "faults: == NAME == sections keep their names" test_banner_sections_named
+run_test "faults: == NAME == sections that are tables keep their columns" test_banner_table_sections
+run_test "faults: == NAME == sections of several shapes" test_banner_mixed_sections
 run_test "faults: a lone == banner is still dropped" test_lone_banner_still_dropped
 run_test "faults: a range of two decimals is not a version" test_ranges_are_not_versions
 run_test "faults: explain on an empty input" test_explain_empty_input

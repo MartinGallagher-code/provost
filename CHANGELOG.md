@@ -1,5 +1,26 @@
 # provost — Changelog
 
+## 2.29.3 — 2026-12-30 — tables under `== NAME ==` titles keep their columns (PV-071)
+
+`VERSION` 2.29.2 → 2.29.3, and the `man/provost.1` header.
+
+- **A report whose `== NAME ==` sections are tables keeps their columns.**
+  Since 2.29.0 such a report is read whole by `kv-report`, which made one
+  cell, `value`, of each table row, header lines included, and still reported
+  100% coverage. A section that is a table now gives a row for each line with
+  the header's names as columns, beside `section`. Sections of different
+  shapes share the dataset and leave each other's columns empty; `key: value`
+  sections, scripts and lists are read as before.
+- A table is a header line and at least two rows, divided alike in every line
+  by tabs or blanks, with a column of numbers under a name or columns that
+  line up. A section that is not plainly one still comes out a line a row.
+- A dataset filed from such a report by 2.29.0 to 2.29.2 keeps the columns it
+  has, `section`, `key` and `value`. A new capture under the same name goes to
+  a dataset of its own (`NAME.v2`), as whenever the columns change.
+- Files: `extract/strategies/structured/kv-report.sh` (1.3),
+  `extract/README.md`, `extract/tests/test_engine_faults.sh`, and two samples
+  with their goldens.
+
 ## 2.29.2 — 2026-12-23 — a bad PROVOST_BATCH_REUSE refused; search's exit statuses and four meta.tsv keys documented (PV-070)
 
 `VERSION` 2.29.1 → 2.29.2, and the `man/provost.1` header.
