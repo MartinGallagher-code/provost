@@ -1,0 +1,12 @@
+== HOST ==
+Name: tern01
+Cores: 64
+== GPUS ==
+ID  GPU          MEM    STATE
+0   NVIDIA A100  40 GB  ok
+1   NVIDIA H100         no reading
+== STARTUP ==
+set -e
+modprobe nvidia now
+modprobe nvidia_uvm now
+echo all done

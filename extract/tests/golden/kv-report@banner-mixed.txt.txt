@@ -1,0 +1,29 @@
+entry1.section HOST
+entry1.key Name
+entry1.value tern01
+entry2.section HOST
+entry2.key Cores
+entry2.value 64
+entry3.section GPUS
+entry3.ID 0
+entry3.GPU NVIDIA A100
+entry3.MEM 40 GB
+entry3.STATE ok
+entry4.section GPUS
+entry4.ID 1
+entry4.GPU NVIDIA H100
+entry4.MEM 
+entry4.STATE no reading
+entry5.section STARTUP
+entry5.key 
+entry5.value set -e
+entry6.section STARTUP
+entry6.key 
+entry6.value modprobe nvidia now
+entry7.section STARTUP
+entry7.key 
+entry7.value modprobe nvidia_uvm now
+entry8.section STARTUP
+entry8.key 
+entry8.value echo all done
+total_entries 8
